@@ -1,0 +1,64 @@
+{
+  "chapter_id": "ch02",
+  "blocks": [
+    {
+      "id": "ch02-b001",
+      "type": "heading",
+      "sentences": [
+        {
+          "id": "ch02-b001-s001",
+          "text": "第二章",
+          "translation": { "text": "第二章", "translator": "human" }
+        }
+      ]
+    },
+    {
+      "id": "ch02-b002",
+      "type": "paragraph",
+      "sentences": [
+        {
+          "id": "ch02-b002-s001",
+          "text": "ある日、一輪の花がさきました。",
+          "tokens": [
+            { "s": 7, "e": 8, "surface": "花", "phonetic": "はな", "lemma": "花", "pos": "noun" }
+          ],
+          "translation": { "text": "有一天，开出了一朵花。", "translator": "human" }
+        }
+      ]
+    },
+    {
+      "id": "ch02-b003",
+      "type": "paragraph",
+      "sentences": [
+        {
+          "id": "ch02-b003-s001",
+          "text": "王子さまはその花をとても大切にしました。",
+          "tokens": [
+            { "s": 0, "e": 2, "surface": "王子", "phonetic": "おうじ", "lemma": "王子", "pos": "noun" },
+            { "s": 7, "e": 8, "surface": "花", "phonetic": "はな", "lemma": "花", "pos": "noun" },
+            { "s": 12, "e": 14, "surface": "大切", "phonetic": "たいせつ", "lemma": "大切", "pos": "adj" }
+          ],
+          "translation": { "text": "王子非常珍惜那朵花。", "translator": "human" }
+        },
+        {
+          "id": "ch02-b003-s002",
+          "text": "まいにち水をやりました。",
+          "tokens": [
+            { "s": 4, "e": 5, "surface": "水", "phonetic": "みず", "lemma": "水", "pos": "noun" }
+          ],
+          "translation": { "text": "每天都给它浇水。", "translator": "human" }
+        }
+      ]
+    },
+    {
+      "id": "ch02-b004",
+      "type": "image",
+      "image": {
+        "src": "assets/img/flower.png",
+        "alt": "一輪の花",
+        "caption": "王子さまの星に咲いた花。"
+      },
+      "translation": { "text": "开在王子星球上的花。", "translator": "human" }
+    }
+  ]
+}

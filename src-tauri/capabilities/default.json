@@ -1,0 +1,21 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "SuzuRead default capability set",
+  "windows": ["main"],
+  "permissions": [
+    "core:event:default",
+    "core:path:default",
+    "core:window:default",
+    "core:window:allow-set-title",
+    "core:webview:default",
+    "core:resources:default",
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [
+        { "url": "https://github.com/*" },
+        { "url": "https://suzuread.app/*" }
+      ]
+    }
+  ]
+}

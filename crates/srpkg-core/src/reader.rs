@@ -1,0 +1,159 @@
+//! `.srpkg` 的安全读取层。
+//!
+//! `.srpkg` 是不可信输入：所有从 zip 取内容的路径都必须经过 [`SafeZipReader`]，
+//! 由它统一做**路径合法化**与**资源预算**防御（zip bomb / 路径逃逸）。
+//!
+//! 防御要点（见项目 log「Zip 安全」）：
+//! - 路径：拒绝绝对路径、`..` 段、反斜杠、控制字符；逐段校验，禁止逃逸出包根。
+//! - 大小：**不信任** zip header 报的 `uncompressed_size`，一律用
+//!   `Read::take(limit)` 边解压边计数；单文件超限或累计超限立即中止。
+//! - 数量：entry 数超 `max_entries` 直接拒绝。
+
+use std::io::{Cursor, Read};
+
+use zip::ZipArchive;
+
+use crate::error::{Error, Result};
+use crate::limits::Limits;
+use crate::manifest::Manifest;
+
+/// manifest 在包内的固定路径。
+pub const MANIFEST_PATH: &str = "manifest.json";
+
+/// 一个已加载进内存的 `.srpkg`。
+///
+/// 持有整个 zip 的字节缓冲 + 解析后的 [`Manifest`]。章节按需 [`read_chapter_raw`]
+/// 读取（不预先全解压，也不落地到磁盘）。
+///
+/// [`read_chapter_raw`]: SafeZipReader::read_chapter_raw
+pub struct SafeZipReader {
+    archive: ZipArchive<Cursor<Vec<u8>>>,
+    limits: Limits,
+    manifest: Manifest,
+}
+
+impl SafeZipReader {
+    /// 用默认预算从内存字节打开。
+    pub fn open(bytes: Vec<u8>) -> Result<Self> {
+        Self::open_with_limits(bytes, Limits::default())
+    }
+
+    /// 用指定预算从内存字节打开：校验 entry 数、路径合法性，读取并解析 manifest。
+    pub fn open_with_limits(bytes: Vec<u8>, limits: Limits) -> Result<Self> {
+        let mut archive = ZipArchive::new(Cursor::new(bytes))?;
+
+        if archive.len() > limits.max_entries {
+            return Err(Error::TooManyEntries(limits.max_entries));
+        }
+
+        // 预扫所有 entry 名，尽早拒绝越界路径与非常规条目。
+        for i in 0..archive.len() {
+            let entry = archive.by_index(i)?;
+            // 目录条目本身不承载内容，跳过路径校验（其下文件仍会各自校验）。
+            if entry.is_dir() {
+                continue;
+            }
+            let name = entry.name();
+            sanitize_entry_name(name)?;
+        }
+
+        // 先读 manifest 决定是否继续。
+        let manifest_bytes =
+            read_entry_capped(&mut archive, MANIFEST_PATH, limits.max_manifest_uncompressed)?
+                .ok_or_else(|| Error::MissingEntry(MANIFEST_PATH.to_string()))?;
+        let manifest: Manifest = serde_json::from_slice(&manifest_bytes)?;
+
+        Ok(Self {
+            archive,
+            limits,
+            manifest,
+        })
+    }
+
+    /// 已解析的 manifest。
+    pub fn manifest(&self) -> &Manifest {
+        &self.manifest
+    }
+
+    pub fn limits(&self) -> &Limits {
+        &self.limits
+    }
+
+    /// 按包内相对路径读取一个 entry 的原始字节，受单文件预算约束。
+    ///
+    /// 路径会先经 [`sanitize_entry_name`] 校验。entry 不存在返回 `Ok(None)`。
+    pub fn read_entry(&mut self, path: &str) -> Result<Option<Vec<u8>>> {
+        sanitize_entry_name(path)?;
+        read_entry_capped(&mut self.archive, path, self.limits.max_file_uncompressed)
+    }
+
+    /// 读取章节 JSON 原始字节（不解析）。entry 不存在返回 `MissingEntry`。
+    pub fn read_chapter_raw(&mut self, file: &str) -> Result<Vec<u8>> {
+        self.read_entry(file)?
+            .ok_or_else(|| Error::MissingEntry(file.to_string()))
+    }
+}
+
+/// 校验 zip entry 名，拒绝任何可能逃逸出包根的形态。
+///
+/// 拒绝：空名、绝对路径（`/` 开头或 `C:` 盘符）、反斜杠、任意 `..` 段、
+/// `.` 段、控制字符。合法路径示例：`content/ch01.json`、`assets/cover.jpg`。
+pub fn sanitize_entry_name(name: &str) -> Result<()> {
+    let reject = |reason: &str| Err(Error::UnsafePath(format!("{name:?}: {reason}")));
+
+    if name.is_empty() {
+        return reject("empty name");
+    }
+    if name.contains('\\') {
+        return reject("backslash not allowed");
+    }
+    if name.starts_with('/') {
+        return reject("absolute path not allowed");
+    }
+    // Windows 盘符形态，如 `C:...`。
+    if name.chars().nth(1) == Some(':') {
+        return reject("drive-letter path not allowed");
+    }
+    if name.chars().any(|c| c.is_control()) {
+        return reject("control character not allowed");
+    }
+
+    for seg in name.split('/') {
+        match seg {
+            "" => return reject("empty path segment"),
+            "." => return reject("`.` segment not allowed"),
+            ".." => return reject("`..` segment not allowed"),
+            _ => {}
+        }
+    }
+
+    Ok(())
+}
+
+/// 从 archive 读取指定名字的 entry，用 `Read::take(limit)` 边读边计数。
+///
+/// - entry 不存在：`Ok(None)`。
+/// - 读满 `limit` 仍有剩余字节：`Err(EntryTooLarge)`（不信任 header 报的大小）。
+fn read_entry_capped(
+    archive: &mut ZipArchive<Cursor<Vec<u8>>>,
+    name: &str,
+    limit: u64,
+) -> Result<Option<Vec<u8>>> {
+    let mut entry = match archive.by_name(name) {
+        Ok(e) => e,
+        Err(zip::result::ZipError::FileNotFound) => return Ok(None),
+        Err(e) => return Err(Error::Zip(e)),
+    };
+
+    // 读到 limit + 1 字节：若确实读出了 limit+1 字节，说明超限。
+    let mut buf = Vec::new();
+    let read = entry.by_ref().take(limit + 1).read_to_end(&mut buf)? as u64;
+    if read > limit {
+        return Err(Error::EntryTooLarge {
+            name: name.to_string(),
+            limit,
+        });
+    }
+
+    Ok(Some(buf))
+}

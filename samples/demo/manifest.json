@@ -1,0 +1,20 @@
+{
+  "spec_version": "2.0",
+  "manifest_package_id": "demo-0000-0000-0000-000000000001",
+  "title": "星の王子さま（抜粋）",
+  "authors": ["Antoine de Saint-Exupéry"],
+  "description": "SuzuRead デモパッケージ。原文・注音・精訳の対訳を確認するためのサンプルです。",
+  "source_lang": "ja",
+  "target_lang": "zh-CN",
+  "features": {
+    "phonetic": true,
+    "fine_translation": true,
+    "tokenized": true,
+    "audio": false
+  },
+  "chapters": [
+    { "id": "ch01", "title": "第一章", "file": "content/ch01.json", "word_count": 40 },
+    { "id": "ch02", "title": "第二章", "file": "content/ch02.json", "word_count": 30 }
+  ],
+  "extensions": {}
+}

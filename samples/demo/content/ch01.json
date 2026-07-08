@@ -1,0 +1,46 @@
+{
+  "chapter_id": "ch01",
+  "blocks": [
+    {
+      "id": "ch01-b001",
+      "type": "heading",
+      "sentences": [
+        {
+          "id": "ch01-b001-s001",
+          "text": "第一章",
+          "translation": { "text": "第一章", "translator": "human" }
+        }
+      ]
+    },
+    {
+      "id": "ch01-b002",
+      "type": "paragraph",
+      "sentences": [
+        {
+          "id": "ch01-b002-s001",
+          "text": "むかし、ひとりの王子さまがいました。",
+          "tokens": [
+            { "s": 8, "e": 10, "surface": "王子", "phonetic": "おうじ", "lemma": "王子", "pos": "noun" }
+          ],
+          "translation": { "text": "很久以前，有一位王子。", "translator": "human" }
+        }
+      ]
+    },
+    {
+      "id": "ch01-b003",
+      "type": "paragraph",
+      "sentences": [
+        {
+          "id": "ch01-b003-s001",
+          "text": "かれは小さな星に住んでいました。",
+          "tokens": [
+            { "s": 3, "e": 4, "surface": "小", "phonetic": "ちい", "lemma": "小さい", "pos": "adj" },
+            { "s": 6, "e": 7, "surface": "星", "phonetic": "ほし", "lemma": "星", "pos": "noun" },
+            { "s": 8, "e": 9, "surface": "住", "phonetic": "す", "lemma": "住む", "pos": "verb" }
+          ],
+          "translation": { "text": "他住在一颗小小的星球上。", "translator": "human" }
+        }
+      ]
+    }
+  ]
+}
