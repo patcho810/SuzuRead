@@ -1,0 +1,7 @@
+# 统一换行：仓库内文本一律以 LF 存储，避免跨平台 CRLF/LF diff 噪音。
+* text=auto eol=lf
+
+# 二进制文件：不做任何换行转换。
+*.png binary
+*.srpkg binary
+*.ico binary
