@@ -9,7 +9,7 @@ function tok(s: number, e: number, surface: string, phonetic: string | null = nu
 }
 
 function sentence(text: string, tokens: Token[]): Sentence {
-  return { id: "s1", text, tokens, translation: null };
+  return { id: "s1", text, tokens, translation: null, indent: false, line_start: true };
 }
 
 describe("sentenceParts", () => {

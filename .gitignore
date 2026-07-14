@@ -28,3 +28,6 @@ target/
 
 # App runtime data / local settings
 .claude/settings.local.json
+
+# Local scratch / CLI test fixtures (not part of the repo)
+cli_test/

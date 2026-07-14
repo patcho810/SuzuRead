@@ -26,7 +26,7 @@ const emit = defineEmits<{
   min-width: 0;
   display: grid;
   grid-template-rows: minmax(0, 1fr) 236px;
-  background: #181a19;
+  background: var(--r-panel-bg, #181a19);
 }
 
 @media (max-width: 960px) {
@@ -36,7 +36,7 @@ const emit = defineEmits<{
   }
 
   .ai-panel :deep(.ai-chat) {
-    border-right: 1px solid #30332f;
+    border-right: 1px solid var(--r-border, #30332f);
     border-bottom: 0;
   }
 }

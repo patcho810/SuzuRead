@@ -28,4 +28,5 @@ thiserror = { workspace = true }
 tokio = { workspace = true }
 uuid = { workspace = true }
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite", "macros", "migrate"] }
+percent-encoding = "2.3"
 

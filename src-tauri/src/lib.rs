@@ -3,8 +3,10 @@
 //! W1: 启动时解析 app_data_dir → 初始化 SQLite 连接池并跑迁移 → 注入 AppState。
 //! 命令 / AI / 语言注册中心在后续周次接入。
 
+mod asset;
 mod commands;
 mod db;
+mod editor;
 mod error;
 mod state;
 
@@ -17,6 +19,9 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        // 包内图片经自定义协议按需读取（srpkg://localhost/<library_id>/<entry>）。
+        // 走 SafeZipReader 取字节，前端 <img> 直接引用，不落地临时文件、不暴露路径。
+        .register_asynchronous_uri_scheme_protocol(asset::SCHEME, asset::handle_srpkg_request)
         .setup(|app| {
             // DB 落到 OS 标准位置（Windows: %APPDATA%\<identifier>\）。
             let db_path = app
@@ -39,6 +44,17 @@ pub fn run() {
             commands::package::open_package,
             commands::package::load_chapter,
             commands::package::delete_package,
+            commands::progress::save_reading_progress,
+            commands::progress::get_reading_progress,
+            commands::project::create_project_from_txt,
+            commands::project::list_projects,
+            commands::project::load_project,
+            commands::project::load_project_chapter,
+            commands::project::save_project_chapter,
+            commands::project::save_editor_state,
+            commands::project::update_project_meta,
+            commands::project::delete_project,
+            commands::project::export_project,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

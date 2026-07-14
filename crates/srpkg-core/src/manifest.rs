@@ -9,7 +9,10 @@
 use serde::{Deserialize, Serialize};
 
 /// 当前支持的格式规范版本。
-pub const SPEC_VERSION: &str = "2.0";
+///
+/// 2.1：新增可选排版信号 `Sentence.indent` / `Block.gap_before`（皆 `#[serde(default)]`，
+/// 老 2.0 包照常加载）。major 相同即兼容，见 [[srpkg-block-model]]。
+pub const SPEC_VERSION: &str = "2.1";
 
 /// `manifest.json` —— 包元信息。
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -89,6 +92,12 @@ pub struct Block {
     pub translation: Option<Translation>,
     #[serde(default)]
     pub notes: Vec<Note>,
+    /// 本块之前的**额外**空行数（排版信号，spec 2.1）。
+    ///
+    /// `0` = 相邻块间的常规段距；`n > 0` = 源文里此块前多空了 `n` 行，渲染时按此
+    /// 放大块间留白，还原作者的大停顿。缺省 `0`（老 2.0 包无此字段即视为常规段距）。
+    #[serde(default)]
+    pub gap_before: u32,
 }
 
 /// 句级单位 —— 高亮 / 切换 / 双语对齐的基本粒度。
@@ -105,6 +114,26 @@ pub struct Sentence {
     /// 本句精译，与句一对一。
     #[serde(default)]
     pub translation: Option<Translation>,
+    /// 本句所在源码行是否有段首缩进（排版信号，spec 2.1）。
+    ///
+    /// `true` = 叙述行（源文以全角空格等缩进起首），渲染时首行缩进两格；
+    /// `false` = 对话 / 顶格行（如 `「…」`），渲染顶格。缺省 `false`
+    /// （老 2.0 包无此字段即视为顶格，与升级前渲染一致）。
+    #[serde(default)]
+    pub indent: bool,
+    /// 本句是否为其所在**源码行的起始句**（排版信号，spec 2.1）。
+    ///
+    /// 源文一行可能含多句（`…だ。…ない。`）。分句仍逐句独立（点句翻译 / 高亮的粒度），
+    /// 但渲染时同一源码行的多句应**内联在同一段**、只在源文真正换行处才另起一行：
+    /// `true` = 行首句（渲染另起一行）；`false` = 同行续写句（内联接在前句后）。
+    /// 缺省 `true`（老 2.0 包无此字段即每句各自成行，与升级前渲染一致）。
+    #[serde(default = "default_true")]
+    pub line_start: bool,
+}
+
+/// serde 默认值助手：`line_start` 缺省为 `true`（见字段说明）。
+fn default_true() -> bool {
+    true
 }
 
 /// 图片块载荷。`src` 为包内相对路径（如 `assets/img/p1.jpg`），受 `sanitize_entry_name` 约束。

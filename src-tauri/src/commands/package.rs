@@ -66,7 +66,18 @@ async fn import_from_path(
     path: &std::path::Path,
 ) -> Result<ImportResult> {
     let bytes = tokio::fs::read(path).await?;
+    import_bytes(app, state, bytes).await
+}
 
+/// 从内存字节导入一个 `.srpkg`（供磁盘导入与工程导出的「同时入库」共用）。
+///
+/// 导出时包字节已在内存里，不必先落盘再回读——直接走这里。校验 + checksum 去重 +
+/// 复制进内部存储的逻辑与磁盘导入完全一致。
+pub(crate) async fn import_bytes(
+    app: &AppHandle,
+    state: &AppState,
+    bytes: Vec<u8>,
+) -> Result<ImportResult> {
     // 先算 checksum 去重：命中则直接返回已有记录，不重复入库 / 复制文件。
     let sum = sha256_hex(&bytes);
     if let Some(existing) = packages::find_by_checksum(&state.pool, &sum).await? {

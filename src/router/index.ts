@@ -15,6 +15,17 @@ const routes: RouteRecordRaw[] = [
     props: true,
   },
   {
+    path: "/projects",
+    name: "projects",
+    component: () => import("../features/translate/views/ProjectsView.vue"),
+  },
+  {
+    path: "/translate/:projectId",
+    name: "translate",
+    component: () => import("../features/translate/views/TranslateView.vue"),
+    props: true,
+  },
+  {
     path: "/history",
     name: "history",
     component: () => import("../features/history/HistoryView.vue"),

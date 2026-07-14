@@ -18,11 +18,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use anyhow::{bail, Context};
-use serde::Deserialize;
-use srpkg_core::ingest::{self, txt, Metadata};
-use srpkg_core::manifest::{Block, BlockType, Chapter, Sentence};
-use srpkg_core::manifest::Manifest;
-use srpkg_core::segment::split_sentences;
+use srpkg_core::ingest::{self, json, txt, Metadata};
+use srpkg_core::manifest::{BlockType, Manifest};
 use srpkg_core::{validate, PackageBuilder, SafeZipReader};
 
 fn main() -> ExitCode {
@@ -78,6 +75,33 @@ fn print_usage() {
     );
 }
 
+/// 读取文件，读失败时附上「解析出的绝对路径 + 当前工作目录」。
+///
+/// 相对路径是相对**进程 CWD** 解析的（`cargo run` / 直接调 exe / 双击的 CWD 各不相同），
+/// 最常见的失败就是「以为在 A 目录，实际在 B 目录」——把两者一并打出来，用户一眼自查。
+fn read_file(path: &Path) -> anyhow::Result<Vec<u8>> {
+    std::fs::read(path).with_context(|| {
+        let abs = std::fs::canonicalize(path)
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|_| {
+                // 路径不存在时 canonicalize 也会失败：退回「CWD + 原样路径」拼出预期绝对路径。
+                match std::env::current_dir() {
+                    Ok(cwd) => cwd.join(path).display().to_string(),
+                    Err(_) => path.display().to_string(),
+                }
+            });
+        let cwd = std::env::current_dir()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|_| "<unknown>".to_string());
+        format!(
+            "failed to read `{}`\n  resolved to: {}\n  working dir: {}\n  (relative paths resolve against the working dir shown above)",
+            path.display(),
+            abs,
+            cwd
+        )
+    })
+}
+
 /// 解析 `pack` 参数：`<input_dir> -o <output>`（`-o` 亦可写在前）。
 fn cmd_pack(args: &[String]) -> anyhow::Result<()> {
     let mut input: Option<PathBuf> = None;
@@ -126,8 +150,7 @@ fn cmd_pack(args: &[String]) -> anyhow::Result<()> {
 /// 从输入目录读取 manifest + 章节 + 封面，组装成 `.srpkg` 字节，并自检。
 fn pack_dir(input: &Path) -> anyhow::Result<Vec<u8>> {
     let manifest_path = input.join("manifest.json");
-    let manifest_raw = std::fs::read(&manifest_path)
-        .with_context(|| format!("failed to read `{}`", manifest_path.display()))?;
+    let manifest_raw = read_file(&manifest_path)?;
     let manifest: Manifest = serde_json::from_slice(&manifest_raw)
         .with_context(|| format!("`{}` is not a valid manifest", manifest_path.display()))?;
 
@@ -150,7 +173,7 @@ fn pack_dir(input: &Path) -> anyhow::Result<Vec<u8>> {
                 ch_path.display()
             )
         })?;
-        let chapter = load_chapter(&raw)
+        let chapter = json::load_chapter(&raw)
             .with_context(|| format!("`{}` is not a valid chapter", ch_path.display()))?;
 
         // 收集图片块引用的资产。校验交给 full_check（src 安全性等），这里只管收集。
@@ -181,123 +204,6 @@ fn pack_dir(input: &Path) -> anyhow::Result<Vec<u8>> {
     validate::full_check(&mut reader).context("self-check failed: produced package is invalid")?;
 
     Ok(bytes)
-}
-
-/// 章节 JSON 支持两种输入格式，按字段探测：
-/// - **完整格式**（含 `blocks`）：作者已手写句层（含 token 注音 / 逐句译文），直接采用。
-///   精校内容走这条，打包器不改动其句划分。
-/// - **源格式**（含 `paragraphs`）：仅有整段原文，打包器用 [`split_sentences`] 自动分句，
-///   句 id 由 `<chapter_id>-<block序号>-<句序号>` 生成，token / 译文留空（待分词器 / AI 后续加工）。
-///   刚导入未加工的书走这条。
-///
-/// 两个顶层字段都缺则报错（避免把结构错误的文件静默打成空章）。
-fn load_chapter(raw: &[u8]) -> anyhow::Result<Chapter> {
-    let value: serde_json::Value = serde_json::from_slice(raw).context("not valid JSON")?;
-
-    if value.get("blocks").is_some() {
-        let chapter: Chapter = serde_json::from_value(value).context("invalid full-format chapter")?;
-        return Ok(chapter);
-    }
-    if value.get("paragraphs").is_some() {
-        let src: SourceChapter =
-            serde_json::from_value(value).context("invalid source-format chapter")?;
-        return Ok(build_chapter_from_source(src));
-    }
-    bail!("chapter must contain either `blocks` (full format) or `paragraphs` (source format)");
-}
-
-/// 源格式章节：只有整段原文，分句 / 分词 / 翻译都由打包器或后续流程补齐。
-#[derive(Debug, Deserialize)]
-struct SourceChapter {
-    chapter_id: String,
-    #[serde(default)]
-    paragraphs: Vec<SourceParagraph>,
-}
-
-/// 源格式段落。`kind` 缺省为 `paragraph`；`image` 段落带 `src`，其余带 `text`。
-#[derive(Debug, Deserialize)]
-struct SourceParagraph {
-    #[serde(default = "default_kind")]
-    kind: String,
-    #[serde(default)]
-    text: Option<String>,
-    // 图片段落字段。
-    #[serde(default)]
-    src: Option<String>,
-    #[serde(default)]
-    alt: Option<String>,
-    #[serde(default)]
-    caption: Option<String>,
-}
-
-fn default_kind() -> String {
-    "paragraph".into()
-}
-
-/// 把源格式章节转成完整 `Chapter`：文本段自动分句成句层，图片段转图片块。
-fn build_chapter_from_source(src: SourceChapter) -> Chapter {
-    let mut blocks = Vec::new();
-
-    for (bi, para) in src.paragraphs.into_iter().enumerate() {
-        let block_id = format!("{}-b{:03}", src.chapter_id, bi + 1);
-
-        if para.kind == "image" {
-            let image_src = para.src.unwrap_or_default();
-            blocks.push(Block {
-                id: block_id,
-                block_type: BlockType::Image,
-                sentences: vec![],
-                image: Some(srpkg_core::manifest::ImagePayload {
-                    src: image_src,
-                    alt: para.alt,
-                    caption: para.caption,
-                    width: None,
-                    height: None,
-                }),
-                translation: None,
-                notes: vec![],
-            });
-            continue;
-        }
-
-        let block_type = match para.kind.as_str() {
-            "heading" => BlockType::Heading,
-            "note" => BlockType::Note,
-            _ => BlockType::Paragraph,
-        };
-        let text = para.text.unwrap_or_default();
-
-        // 自动分句成句层；token / 译文留空，待分词器 / AI 后续加工。
-        let sentences: Vec<Sentence> = split_sentences(&text)
-            .into_iter()
-            .enumerate()
-            .map(|(si, s)| Sentence {
-                id: format!("{block_id}-s{:03}", si + 1),
-                text: s,
-                tokens: vec![],
-                translation: None,
-            })
-            .collect();
-
-        // 分句结果可能为空（纯空白段），跳过以免打出无句的文本块（校验会拒）。
-        if sentences.is_empty() {
-            continue;
-        }
-
-        blocks.push(Block {
-            id: block_id,
-            block_type,
-            sentences,
-            image: None,
-            translation: None,
-            notes: vec![],
-        });
-    }
-
-    Chapter {
-        chapter_id: src.chapter_id,
-        blocks,
-    }
 }
 
 /// 解析 `convert` 参数并把一个 `.txt` 转成 `.srpkg`。
@@ -372,8 +278,7 @@ fn cmd_convert(args: &[String]) -> anyhow::Result<()> {
         .unwrap_or_else(|| "untitled".to_string());
     let title = title.unwrap_or_else(|| stem.clone());
 
-    let raw = std::fs::read(&input)
-        .with_context(|| format!("failed to read `{}`", input.display()))?;
+    let raw = read_file(&input)?;
     // txt 假定 UTF-8。非法字节按 lossy 处理（个别乱码好过整篇拒绝）。
     let text = String::from_utf8_lossy(&raw);
 

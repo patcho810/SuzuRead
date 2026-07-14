@@ -48,13 +48,13 @@ function submit() {
 .ai-chat {
   min-height: 0;
   padding: 18px;
-  border-bottom: 1px solid #30332f;
+  border-bottom: 1px solid var(--r-border, #30332f);
   display: flex;
   flex-direction: column;
 }
 
 .panel-title {
-  color: #9f9d96;
+  color: var(--r-text-faint, #9f9d96);
   font-size: 14px;
   font-weight: 700;
   margin-bottom: 14px;
@@ -80,14 +80,14 @@ function submit() {
 
 .bubble--user {
   align-self: flex-end;
-  background: #2d2d2a;
-  color: #f3f1ea;
+  background: var(--r-bubble-user-bg, #2d2d2a);
+  color: var(--r-text, #f3f1ea);
 }
 
 .bubble--assistant {
   align-self: flex-start;
-  background: #251b5b;
-  color: #d8d0ff;
+  background: var(--r-bubble-ai-bg, #251b5b);
+  color: var(--r-bubble-ai-text, #d8d0ff);
 }
 
 .ask-box {
@@ -99,9 +99,9 @@ function submit() {
 
 .ask-box input,
 .ask-box button {
-  border: 1px solid #505148;
-  color: #f3f1ea;
-  background: #262824;
+  border: 1px solid var(--r-input-border, #505148);
+  color: var(--r-text, #f3f1ea);
+  background: var(--r-input-bg, #262824);
 }
 
 .ask-box input {
@@ -113,7 +113,7 @@ function submit() {
 }
 
 .ask-box input:focus {
-  border-color: #8577e8;
+  border-color: var(--r-accent, #8577e8);
   outline: none;
 }
 

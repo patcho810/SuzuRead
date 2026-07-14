@@ -11,6 +11,7 @@
 //! 章节 id / 块 id / 句 id / 文件路径 / manifest 的组装统一由 [`assemble`] 完成，
 //! 保证各格式产出的 id 规则一致。当前落地：txt。epub 计划中。
 
+pub mod json;
 pub mod txt;
 
 use crate::manifest::{
@@ -31,18 +32,45 @@ pub struct Metadata {
     pub package_id: String,
 }
 
-/// 解析出的一个原始段落：类型 + 未分句的整段文本。id 留给 [`assemble`] 分配。
+/// 解析出的一个原始源码行：文本 + 是否带段首缩进（排版信号）。
+///
+/// `indent` 由格式解析器判定（如 txt 里行首的全角空格 `　`）：`true` = 叙述行，
+/// `false` = 对话 / 顶格行。分句后传给 [`crate::manifest::Sentence::indent`]。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RawLine {
+    pub text: String,
+    pub indent: bool,
+}
+
+impl RawLine {
+    pub fn new(text: impl Into<String>, indent: bool) -> Self {
+        Self {
+            text: text.into(),
+            indent,
+        }
+    }
+}
+
+/// 解析出的一个原始块（段）：类型 + 组成它的**各源码行** + 块前额外留白。
+///
+/// 保留行边界（而非拼成一整段）是为了忠实还原作者排版：块内每行在 [`assemble`]
+/// 里独立分句，行尾即使无终止标点也不与下一行黏连（日式网文常「一行一句」）。
+/// `gap_before` = 本块前的额外空行数（0 = 常规段距），透传给 [`crate::manifest::Block::gap_before`]。
+/// id 留给 [`assemble`] 分配。
 #[derive(Debug, Clone)]
 pub struct RawParagraph {
     pub block_type: BlockType,
-    pub text: String,
+    pub lines: Vec<RawLine>,
+    pub gap_before: u32,
 }
 
 impl RawParagraph {
-    pub fn new(block_type: BlockType, text: impl Into<String>) -> Self {
+    /// 常规块（`gap_before = 0`）。带额外留白时直接构造字段。
+    pub fn new(block_type: BlockType, lines: Vec<RawLine>) -> Self {
         Self {
             block_type,
-            text: text.into(),
+            lines,
+            gap_before: 0,
         }
     }
 }
@@ -62,21 +90,29 @@ pub struct ConvertedPackage {
     pub chapters: Vec<(String, Chapter)>,
 }
 
-/// 把一段纯文本自动分句成句层文本块：token / 译文留空。
+/// 把一个块的**各源码行**自动分句成句层文本块：token / 译文留空。
 ///
-/// 句 id 由 `{block_id}-s{NNN}` 生成。分句结果为空（纯空白）时返回 `None`，
-/// 调用方应跳过（校验会拒无句文本块）。
-fn text_block(block_id: &str, block_type: BlockType, text: &str) -> Option<Block> {
-    let sentences: Vec<Sentence> = split_sentences(text)
-        .into_iter()
-        .enumerate()
-        .map(|(si, s)| Sentence {
-            id: format!("{block_id}-s{:03}", si + 1),
-            text: s,
-            tokens: vec![],
-            translation: None,
-        })
-        .collect();
+/// 逐行 [`split_sentences`]：块内每行至少产出一句，行尾无终止标点也不与下一行
+/// 黏连（保留作者「一行一句」的排版）；行内多句仍按标点细分。全部行分句为空
+/// （纯空白块）时返回 `None`，调用方应跳过（校验会拒无句文本块）。
+/// 句 id 由 `{block_id}-s{NNN}` 生成，跨行连续编号。
+pub(crate) fn text_block(block_id: &str, para: &RawParagraph) -> Option<Block> {
+    // 逐行分句：一行可能出多句。缩进标记「段落起始」，故只有每行的**首句**继承该行
+    // 缩进，同行后续句为续写（不缩进）。跨行连续编号句 id。
+    let mut sentences: Vec<Sentence> = Vec::new();
+    for line in &para.lines {
+        for (si, text) in split_sentences(&line.text).into_iter().enumerate() {
+            let seq = sentences.len() + 1;
+            sentences.push(Sentence {
+                id: format!("{block_id}-s{seq:03}"),
+                text,
+                tokens: vec![],
+                translation: None,
+                indent: line.indent && si == 0,
+                line_start: si == 0,
+            });
+        }
+    }
 
     if sentences.is_empty() {
         return None;
@@ -84,11 +120,12 @@ fn text_block(block_id: &str, block_type: BlockType, text: &str) -> Option<Block
 
     Some(Block {
         id: block_id.to_string(),
-        block_type,
+        block_type: para.block_type,
         sentences,
         image: None,
         translation: None,
         notes: vec![],
+        gap_before: para.gap_before,
     })
 }
 
@@ -110,7 +147,7 @@ pub fn assemble(meta: &Metadata, raw_chapters: Vec<RawChapter>) -> ConvertedPack
         let mut blocks = Vec::new();
         for para in &raw.paragraphs {
             let block_id = format!("{chapter_id}-b{:03}", blocks.len() + 1);
-            if let Some(block) = text_block(&block_id, para.block_type, &para.text) {
+            if let Some(block) = text_block(&block_id, para) {
                 blocks.push(block);
             }
         }

@@ -48,7 +48,7 @@ defineProps<{
   display: flex;
   justify-content: space-between;
   gap: 12px;
-  color: #c7c3b8;
+  color: var(--r-text-dim, #c7c3b8);
 }
 
 .history-head div {
@@ -60,17 +60,17 @@ defineProps<{
 .history-head span,
 .history-empty,
 .history-list aside span {
-  color: #8f8c84;
+  color: var(--r-text-faint, #8f8c84);
   font-size: 12px;
 }
 
 .history-head button {
   width: 30px;
   height: 30px;
-  border: 1px solid #505148;
+  border: 1px solid var(--r-input-border, #505148);
   border-radius: 10px;
-  color: #f3f1ea;
-  background: #262824;
+  color: var(--r-text, #f3f1ea);
+  background: var(--r-input-bg, #262824);
   font-size: 20px;
   cursor: pointer;
 }
@@ -98,18 +98,18 @@ defineProps<{
 }
 
 .history-list strong {
-  color: #f3f1ea;
+  color: var(--r-text, #f3f1ea);
 }
 
 .history-list div > span {
   margin-left: 6px;
-  color: #aaa3e9;
+  color: var(--r-accent, #aaa3e9);
   font-size: 12px;
 }
 
 .history-list p {
   margin: 3px 0 0;
-  color: #c7c3b8;
+  color: var(--r-text-dim, #c7c3b8);
   line-height: 1.4;
 }
 
@@ -124,8 +124,8 @@ defineProps<{
   min-width: 28px;
   border-radius: 6px;
   padding: 2px 5px;
-  color: #dcd6ff;
-  background: #39248b;
+  color: var(--r-chip-text, #dcd6ff);
+  background: var(--r-chip-bg, #39248b);
   font-style: normal;
   font-size: 12px;
   text-align: center;

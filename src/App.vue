@@ -10,6 +10,7 @@ import {
   NMenu,
   NGlobalStyle,
   NMessageProvider,
+  NDialogProvider,
   NButton,
   NTooltip,
   darkTheme,
@@ -46,6 +47,9 @@ function icon(paths: string): Component {
 
 const IconLibrary = icon("M4 5v14|M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2|M9 3v14");
 const IconHistory = icon("M3 12a9 9 0 1 0 3-6.7L3 8|M3 4v4h4|M12 8v4l3 2");
+const IconProjects = icon(
+  "M4 4h7l2 2h7v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z|M9 13h6|M12 10v6"
+);
 const IconSettings = icon(
   "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z|M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-2.7 1.1V21a2 2 0 1 1-4 0v-.1A1.6 1.6 0 0 0 7 19.4a1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0-1.1-2.7H1a2 2 0 1 1 0-4h.1A1.6 1.6 0 0 0 2.6 7a1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3H7a1.6 1.6 0 0 0 1-1.5V1a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8V7a1.6 1.6 0 0 0 1.5 1H23a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1Z"
 );
@@ -64,6 +68,12 @@ const menuOptions: MenuOption[] = [
   },
   {
     type: "group",
+    label: "创作",
+    key: "grp-create",
+    children: [{ label: "翻译工程", key: "projects", icon: () => h(IconProjects) }],
+  },
+  {
+    type: "group",
     label: "其他",
     key: "grp-misc",
     children: [{ label: "设置", key: "settings", icon: () => h(IconSettings) }],
@@ -78,12 +88,15 @@ const pageMeta: Record<string, { title: string; icon: Component }> = {
 };
 
 const currentPage = computed(() => pageMeta[route.name as string]);
-const isReader = computed(() => route.name === "reader");
+// reader（阅读）与 translate（编辑器）都走沉浸式：隐藏侧栏、无页头、去内容留白。
+const isImmersive = computed(() => route.name === "reader" || route.name === "translate");
 
-// 阅读页高亮书架入口（它是从书架进入的子流程）。
+// 子流程页高亮其入口来源：阅读页从书架进入 → 高亮书架；编辑器从翻译工程进入 → 高亮翻译工程。
 const activeKey = computed(() => {
   const name = route.name as string;
-  return name === "reader" ? "library" : name;
+  if (name === "reader") return "library";
+  if (name === "translate") return "projects";
+  return name;
 });
 
 function handleMenuSelect(key: string) {
@@ -96,7 +109,7 @@ function handleMenuSelect(key: string) {
     <NGlobalStyle />
     <NLayout has-sider style="height: 100vh">
       <NLayoutSider
-        v-if="!isReader"
+        v-if="!isImmersive"
         bordered
         :width="200"
         :native-scrollbar="false"
@@ -131,20 +144,22 @@ function handleMenuSelect(key: string) {
 
       <NLayoutContent
         class="content"
-        :class="{ 'content--reader': isReader }"
+        :class="{ 'content--reader': isImmersive }"
         :native-scrollbar="false"
         content-style="min-height: 100%"
       >
         <NMessageProvider>
-          <div class="page" :class="{ 'page--reader': isReader }">
-            <header v-if="currentPage" class="page-head">
-              <span class="page-head__icon"><component :is="currentPage.icon" /></span>
-              <h1 class="page-head__title">{{ currentPage.title }}</h1>
-            </header>
-            <div class="page-body">
-              <RouterView />
+          <NDialogProvider>
+            <div class="page" :class="{ 'page--reader': isImmersive }">
+              <header v-if="currentPage" class="page-head">
+                <span class="page-head__icon"><component :is="currentPage.icon" /></span>
+                <h1 class="page-head__title">{{ currentPage.title }}</h1>
+              </header>
+              <div class="page-body">
+                <RouterView />
+              </div>
             </div>
-          </div>
+          </NDialogProvider>
         </NMessageProvider>
       </NLayoutContent>
     </NLayout>

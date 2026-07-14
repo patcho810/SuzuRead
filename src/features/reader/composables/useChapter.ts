@@ -29,11 +29,17 @@ export function useChapter(libraryId: Ref<string>, options: UseChapterOptions = 
 
   const blocks = computed<Block[]>(() => chapter.value?.blocks ?? []);
 
-  async function initialize() {
+  // 首章优先级：已存续读章节（preferredChapterId）> manifest 第一章。
+  // 传入的章节 id 若在目录里找不到（包更新致章节增删），回退第一章。
+  async function initialize(preferredChapterId?: string | null) {
     loading.value = true;
     try {
       manifest.value = await openPackage(libraryId.value);
-      currentChapterFile.value = manifest.value.chapters[0]?.file ?? "";
+      const preferred = preferredChapterId
+        ? manifest.value.chapters.find((ch) => ch.id === preferredChapterId)
+        : undefined;
+      currentChapterFile.value =
+        preferred?.file ?? manifest.value.chapters[0]?.file ?? "";
       if (currentChapterFile.value) {
         await loadSelectedChapter();
       }

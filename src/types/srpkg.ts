@@ -1,7 +1,7 @@
 // 与 crates/srpkg-core/src/manifest.rs 的 serde 结构一一对齐。
 // W1: 手写。计划中的 ts-rs 自动生成在后续接入，替换本文件。
 
-export const SPEC_VERSION = "2.0";
+export const SPEC_VERSION = "2.1";
 
 export interface Manifest {
   spec_version: string;
@@ -52,6 +52,12 @@ export interface Block {
   /** 图片块的图注精译（文本块译文下沉到各句，不用此字段）。 */
   translation: Translation | null;
   notes: Note[];
+  /**
+   * 本块之前的额外空行数（排版信号，spec 2.1）。
+   * 0 = 常规段距；n > 0 = 源文此块前多空了 n 行，渲染时放大块间留白。
+   * 老 2.0 包无此字段，serde 缺省为 0。
+   */
+  gap_before: number;
 }
 
 /** 句级单位：高亮 / 切换 / 双语对齐的基本粒度。token 偏移相对本句 text。 */
@@ -62,6 +68,19 @@ export interface Sentence {
   tokens: Token[];
   /** 本句精译，与句一对一。 */
   translation: Translation | null;
+  /**
+   * 本句所在源码行是否有段首缩进（排版信号，spec 2.1）。
+   * true = 叙述行，渲染时首行缩进两格；false = 对话/顶格行。
+   * 老 2.0 包无此字段，serde 缺省为 false。
+   */
+  indent: boolean;
+  /**
+   * 本句是否为其所在源码行的起始句（排版信号，spec 2.1）。
+   * true = 行首句，渲染时另起一行；false = 同行续写句，内联接在前句后。
+   * 分句仍逐句独立（点句翻译 / 高亮粒度），仅渲染分组用此字段。
+   * 老 2.0 包无此字段，serde 缺省为 true（每句各自成行）。
+   */
+  line_start: boolean;
 }
 
 /** 图片块载荷。src 为包内相对路径，读取走 Tauri 命令返回字节，前端不直连文件系统。 */

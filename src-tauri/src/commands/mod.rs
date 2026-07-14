@@ -4,6 +4,8 @@
 //! ai / history 命令在后续周次接入。
 
 pub mod package;
+pub mod progress;
+pub mod project;
 
 use serde::Serialize;
 

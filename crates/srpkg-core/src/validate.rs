@@ -281,6 +281,7 @@ mod tests {
             }),
             translation: None,
             notes: vec![],
+            gap_before: 0,
         }
     }
 
@@ -293,6 +294,7 @@ mod tests {
             image: None,
             translation: None,
             notes: vec![],
+            gap_before: 0,
         }
     }
 
@@ -302,6 +304,8 @@ mod tests {
             text: text.into(),
             tokens,
             translation: None,
+            indent: false,
+            line_start: true,
         }
     }
 

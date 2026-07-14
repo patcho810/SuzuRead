@@ -1,0 +1,330 @@
+<script setup lang="ts">
+// 翻译编辑器主视图。IDE 式外壳：顶栏（收纳章节选择器 + 面板开关）+ 主 grid + 底栏校验。
+// 主 grid 列随面板开关动态：[术语栏?] [正文] [AI/历史?]。正文复用阅读页 --reader-* 排版。
+// 结构编辑（split/merge/insert/delete）仍不暴露；本轮 AI/历史挂 mock，真接入留 W4/W5。
+import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { useRouter } from "vue-router";
+import { storeToRefs } from "pinia";
+import { NSpin, NEmpty, NButton, NCheckbox, useMessage, useDialog } from "naive-ui";
+import { useTranslateSessionStore, ExportCheckFailed } from "../../../stores/translateSession";
+import { useReaderPalette } from "../../reader/palette";
+import { useReaderTypographyStore } from "../../../stores/readerTypography";
+import { useReaderConversation } from "../../reader/composables/useReaderConversation";
+import ProjectTopbar from "../components/ProjectTopbar.vue";
+import TranslationCanvas from "../components/TranslationCanvas.vue";
+import GlossarySidebar from "../components/GlossarySidebar.vue";
+import ValidationPanel from "../components/ValidationPanel.vue";
+import AiChat from "../../reader/components/AiChat.vue";
+import QueryHistory from "../../reader/components/QueryHistory.vue";
+import type { ValidationIssue } from "../../../types/editor";
+
+const props = defineProps<{ projectId: string }>();
+
+const router = useRouter();
+const message = useMessage();
+const dialog = useDialog();
+const session = useTranslateSessionStore();
+
+// 面板开关（放 store：顶栏读/写、主 grid 依赖）。
+const { showGlossary, showAi, showHistory } = storeToRefs(session);
+
+// 编辑器复用阅读界面的 --r-* 调色板（视觉一致），挂在 .translate-shell 上继承穿透。
+const editorVars = useReaderPalette();
+// 正文复用阅读页 --reader-* 排版偏好（字号/行距/缩进/段距/页边距），与阅读页共享同一 store。
+const typography = useReaderTypographyStore();
+
+// AI / 历史本轮仍是 mock（罐头数据）；真流式 + 落库留 W4/W5，届时只换此组合式实现。
+const conversation = useReaderConversation();
+
+// 右列是否有内容（AI 或历史任一开）——决定主 grid 是否留出右栏。
+const showRight = computed(() => showAi.value || showHistory.value);
+
+async function open() {
+  try {
+    await session.open(props.projectId);
+    conversation.resetForChapter();
+  } catch {
+    // open 内已置 errorMsg；这里补一个用户可见提示。
+    message.error(session.errorMsg ?? "打开工程失败");
+  }
+}
+
+// store 落盘失败会写 errorMsg；监听转成 message 提示（避免静默）。
+watch(
+  () => session.errorMsg,
+  (msg) => {
+    if (msg) message.error(msg);
+  },
+);
+
+async function onSelectChapter(file: string) {
+  try {
+    commitActiveEditor();
+    await session.loadChapterFile(file);
+    conversation.resetForChapter();
+  } catch {
+    /* errorMsg watch 已提示 */
+  }
+}
+
+// 导出：弹确认框让用户勾选「同时导入书架」，再走 store.exportProject。
+// 勾选态用一个随 dialog 存活的 ref，dialog 内容用渲染函数挂 NCheckbox。
+const autoImport = ref(false);
+
+function onExport() {
+  autoImport.value = false;
+  dialog.create({
+    title: "导出 .srpkg",
+    content: () =>
+      h("div", { class: "export-dialog" }, [
+        h("p", { class: "export-hint" }, "重建并校验工程，导出为可发布的 .srpkg 包。"),
+        h(
+          NCheckbox,
+          {
+            checked: autoImport.value,
+            "onUpdate:checked": (v: boolean) => (autoImport.value = v),
+          },
+          { default: () => "同时导入书架" },
+        ),
+      ]),
+    positiveText: "导出",
+    negativeText: "取消",
+    onPositiveClick: () => doExport(autoImport.value),
+  });
+}
+
+async function doExport(withImport: boolean) {
+  try {
+    commitActiveEditor();
+    const result = await session.exportProject(withImport);
+    if (!result) return; // 用户在保存选择器里取消。
+    const suffix = result.imported ? "，已导入书架" : "";
+    message.success(`已导出 ${result.fileName}${suffix}`);
+  } catch (e) {
+    if (e instanceof ExportCheckFailed) {
+      // 校验拦下：issues 已回填 store，展开底栏面板提示用户。
+      panelOpen.value = true;
+      message.warning(`导出被校验拦下：${e.issues.length} 个问题待处理`);
+    } else {
+      message.error(`导出失败：${String(e)}`);
+    }
+  }
+}
+
+// 底栏校验面板展开态（导出被拦时自动展开）。
+const panelOpen = ref(false);
+const canvasRef = ref<InstanceType<typeof TranslationCanvas> | null>(null);
+
+function commitActiveEditor() {
+  canvasRef.value?.commitActive();
+}
+
+// 跳到某条 issue：先切到其所在章（若不同），再滚动定位到句 / 块 DOM。
+async function onJumpIssue(issue: ValidationIssue) {
+  if (issue.chapterFile !== session.currentChapterFile) {
+    try {
+      await session.loadChapterFile(issue.chapterFile);
+    } catch {
+      return; // errorMsg watch 已提示。
+    }
+  }
+  await nextTick();
+  const sel = issue.sentenceId
+    ? `[data-sentence-id="${CSS.escape(issue.sentenceId)}"]`
+    : `[data-block-id="${CSS.escape(issue.blockId)}"]`;
+  const el = bodyEl.value?.querySelector(sel);
+  if (el) {
+    el.scrollIntoView({ behavior: "smooth", block: "center" });
+    el.classList.add("jump-flash");
+    setTimeout(() => el.classList.remove("jump-flash"), 1200);
+  }
+}
+
+async function onBack() {
+  commitActiveEditor();
+  await session.flushSave();
+  router.push({ name: "projects" });
+}
+
+// 键盘：Ctrl+Z 撤销 / Ctrl+Shift+Z 重做 / Ctrl+S 保存。
+function onKeydown(e: KeyboardEvent) {
+  if (!(e.ctrlKey || e.metaKey)) return;
+  const key = e.key.toLowerCase();
+  if (key === "z") {
+    e.preventDefault();
+    if (e.shiftKey) session.redo();
+    else session.undo();
+  } else if (key === "s") {
+    e.preventDefault();
+    commitActiveEditor();
+    void session.save();
+  }
+}
+
+onMounted(() => {
+  void open();
+  window.addEventListener("keydown", onKeydown);
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener("keydown", onKeydown);
+  // 离开编辑器前 flush 落盘 + 清空会话。
+  commitActiveEditor();
+  void session.flushSave().finally(() => session.reset());
+});
+
+// 路由参数变化（切换到另一个工程）时重开。
+watch(
+  () => props.projectId,
+  (id, prev) => {
+    if (id !== prev) void open();
+  },
+);
+
+const bodyEl = ref<HTMLElement | null>(null);
+</script>
+
+<template>
+  <div class="translate-shell" :style="editorVars">
+    <ProjectTopbar
+      :title="session.manifest?.title ?? '翻译工程'"
+      :chapters="session.chapters"
+      :current-chapter-file="session.currentChapterFile"
+      :dirty="session.dirty"
+      :saving="session.saving"
+      :can-undo="session.canUndo"
+      :can-redo="session.canRedo"
+      v-model:show-glossary="showGlossary"
+      v-model:show-ai="showAi"
+      v-model:show-history="showHistory"
+      @back="onBack"
+      @save="() => { commitActiveEditor(); void session.save(); }"
+      @undo="session.undo()"
+      @redo="session.redo()"
+      @export="onExport"
+      @update:current-chapter-file="onSelectChapter"
+    />
+
+    <div
+      class="translate-body"
+      :class="{ 'has-glossary': showGlossary, 'has-right': showRight }"
+    >
+      <GlossarySidebar
+        v-if="showGlossary"
+        class="ts-glossary"
+        :entries="session.glossary"
+        @add="session.addGlossaryEntry"
+        @update="(id, patch) => session.updateGlossaryEntry(id, patch)"
+        @remove="session.removeGlossaryEntry"
+      />
+
+      <main ref="bodyEl" class="ts-main" :style="typography.cssVars">
+        <NSpin :show="session.chapterLoading">
+          <template v-if="session.chapter">
+            <TranslationCanvas
+              ref="canvasRef"
+              :chapter="session.chapter"
+              :editor="session.editor"
+              @save-translation="(b, s, t) => session.injectTranslation(b, s, t)"
+              @toggle-sentence-review="(b, s, review) => session.setSentenceReviewNeeded(b, s, review)"
+            />
+          </template>
+          <NEmpty v-else-if="!session.chapterLoading" description="选择上方章节开始编辑" class="ts-empty">
+            <template v-if="session.chapters.length === 0" #extra>
+              <NButton size="small" @click="onBack">返回工程列表</NButton>
+            </template>
+          </NEmpty>
+        </NSpin>
+      </main>
+
+      <aside v-if="showRight" class="ts-right">
+        <AiChat
+          v-show="showAi"
+          class="ts-right__ai"
+          :messages="conversation.messages.value"
+          @ask="conversation.askQuestion"
+        />
+        <QueryHistory v-show="showHistory" class="ts-right__history" :items="conversation.queryHistory.value" />
+      </aside>
+    </div>
+
+    <ValidationPanel
+      v-model:open="panelOpen"
+      :issues="session.issues"
+      :current-chapter-file="session.currentChapterFile"
+      @jump="onJumpIssue"
+    />
+  </div>
+</template>
+
+<style scoped>
+.translate-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  background: var(--r-bg, #151716);
+  color: var(--r-text, #f3f1ea);
+}
+/* 主区：单列正文，两侧面板按开关插入列。整页只剩「顶栏下」「底栏上」两条横线，
+   加上开启的侧栏各一条纵向细线（近色阶分区，对齐阅读页做法）。 */
+.translate-body {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 1fr;
+  min-height: 0;
+}
+.translate-body.has-glossary {
+  grid-template-columns: 280px 1fr;
+}
+.translate-body.has-right {
+  grid-template-columns: 1fr 340px;
+}
+.translate-body.has-glossary.has-right {
+  grid-template-columns: 280px 1fr 340px;
+}
+.ts-glossary {
+  min-height: 0;
+  border-right: 1px solid var(--r-border, #30332f);
+}
+.ts-main {
+  overflow-y: auto;
+  min-width: 0;
+}
+.ts-main :deep(.n-spin-container),
+.ts-main :deep(.n-spin-content) {
+  min-height: 100%;
+}
+.ts-empty {
+  margin-top: 80px;
+}
+.ts-right {
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  grid-auto-rows: minmax(0, 1fr);
+  border-left: 1px solid var(--r-border, #30332f);
+  background: var(--r-panel-bg, #181a19);
+}
+.ts-right__ai,
+.ts-right__history {
+  min-height: 0;
+}
+/* AI + 历史同开时用一条细线分隔上下半区。 */
+.ts-right__ai:not([style*="display: none"]) + .ts-right__history {
+  border-top: 1px solid var(--r-border, #30332f);
+}
+/* 跳转定位后短暂高亮命中的句 / 块（flash 类由 onJumpIssue 加/移除，元素在子组件内故 :deep）。 */
+.ts-main :deep(.jump-flash) {
+  animation: jump-flash 1.2s ease;
+}
+@keyframes jump-flash {
+  0%,
+  40% {
+    box-shadow: 0 0 0 2px var(--r-accent, #8577e8);
+    border-radius: 8px;
+  }
+  100% {
+    box-shadow: 0 0 0 2px transparent;
+  }
+}
+</style>
