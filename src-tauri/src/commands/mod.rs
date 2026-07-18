@@ -3,6 +3,7 @@
 //! W2: 健康检查 + 包导入 / 列表 / 打开 / 读章 / 删除。
 //! ai / history 命令在后续周次接入。
 
+pub mod dictionary;
 pub mod package;
 pub mod progress;
 pub mod project;
@@ -22,10 +23,9 @@ pub struct HealthReport {
 /// 探活：确认连接池可用并读到已应用的迁移版本。
 #[tauri::command]
 pub async fn health_check(state: tauri::State<'_, AppState>) -> Result<HealthReport> {
-    let version: Option<i64> =
-        sqlx::query_scalar("SELECT MAX(version) FROM _sqlx_migrations")
-            .fetch_one(&state.pool)
-            .await?;
+    let version: Option<i64> = sqlx::query_scalar("SELECT MAX(version) FROM _sqlx_migrations")
+        .fetch_one(&state.pool)
+        .await?;
 
     Ok(HealthReport {
         migration_version: version,

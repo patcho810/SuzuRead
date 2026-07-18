@@ -1,0 +1,52 @@
+use tauri::{AppHandle, State};
+
+use crate::{
+    dictionary::{DictionaryResource, TokenizeTextResult},
+    error::Result,
+    state::AppState,
+};
+
+#[tauri::command]
+pub async fn list_dictionary_resources(
+    state: State<'_, AppState>,
+) -> Result<Vec<DictionaryResource>> {
+    state.dictionaries.list_resources().await
+}
+
+#[tauri::command]
+pub async fn refresh_dictionary_catalog(
+    state: State<'_, AppState>,
+) -> Result<Vec<DictionaryResource>> {
+    state.dictionaries.refresh_catalog().await
+}
+
+#[tauri::command]
+pub async fn install_dictionary(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    dictionary_id: String,
+) -> Result<DictionaryResource> {
+    state.dictionaries.install(&app, &dictionary_id).await
+}
+
+#[tauri::command]
+pub async fn cancel_dictionary_install(
+    state: State<'_, AppState>,
+    dictionary_id: String,
+) -> Result<bool> {
+    Ok(state.dictionaries.cancel_install(&dictionary_id).await)
+}
+
+#[tauri::command]
+pub async fn remove_dictionary(state: State<'_, AppState>, dictionary_id: String) -> Result<()> {
+    state.dictionaries.remove(&dictionary_id).await
+}
+
+#[tauri::command]
+pub async fn tokenize_text(
+    state: State<'_, AppState>,
+    language: String,
+    text: String,
+) -> Result<TokenizeTextResult> {
+    state.dictionaries.tokenize(&language, &text).await
+}

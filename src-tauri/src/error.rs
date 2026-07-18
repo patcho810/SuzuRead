@@ -18,6 +18,12 @@ pub enum AppError {
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
 
+    #[error("network error: {0}")]
+    Http(#[from] reqwest::Error),
+
+    #[error("archive error: {0}")]
+    Zip(#[from] zip::result::ZipError),
+
     #[error("tauri error: {0}")]
     Tauri(#[from] tauri::Error),
 

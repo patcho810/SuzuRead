@@ -1,0 +1,16 @@
+[package]
+name = "srpkg-lang"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+description = "SuzuRead 多语言处理层：分词器 trait + 可选的日语 Lindera 适配器"
+
+[features]
+default = []
+ja = ["dep:lindera"]
+
+[dependencies]
+srpkg-core = { workspace = true }
+thiserror = { workspace = true }
+# 仅包含引擎；词典由应用运行时下载安装到 app_data_dir。
+lindera = { version = "0.32", default-features = false, optional = true }

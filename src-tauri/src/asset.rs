@@ -79,9 +79,7 @@ async fn resolve<R: Runtime>(
     // 形如 `<library_id>/<entry...>`：library_id 是 uuid（不含 `/`），按第一个 `/`
     // 切开，其余整段作为包内相对路径 entry（entry 内允许含 `/`）。
     // 切片借用 decoded（局部），后面要挪进 spawn_blocking，故各自转 owned。
-    let (library_id, entry) = decoded
-        .split_once('/')
-        .ok_or(StatusCode::BAD_REQUEST)?;
+    let (library_id, entry) = decoded.split_once('/').ok_or(StatusCode::BAD_REQUEST)?;
     if library_id.is_empty() || entry.is_empty() {
         return Err(StatusCode::BAD_REQUEST);
     }

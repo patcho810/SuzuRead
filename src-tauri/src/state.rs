@@ -4,12 +4,16 @@
 
 use sqlx::SqlitePool;
 
+use crate::{dictionary::DictionaryManager, error::Result};
+
 pub struct AppState {
     pub pool: SqlitePool,
+    pub dictionaries: DictionaryManager,
 }
 
 impl AppState {
-    pub fn new(pool: SqlitePool) -> Self {
-        Self { pool }
+    pub fn new(pool: SqlitePool, app_data_dir: &std::path::Path) -> Result<Self> {
+        let dictionaries = DictionaryManager::new(app_data_dir, pool.clone())?;
+        Ok(Self { pool, dictionaries })
     }
 }

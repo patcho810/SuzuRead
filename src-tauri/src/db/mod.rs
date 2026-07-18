@@ -3,6 +3,7 @@
 //! 核心逻辑全在 Rust；前端只通过 invoke 调用命令，不直接执行 SQL。
 //! 迁移文件在 `src-tauri/migrations/`，启动时由 `sqlx::migrate!` 执行。
 
+pub mod dictionaries;
 pub mod packages;
 pub mod progress;
 pub mod projects;
@@ -77,5 +78,30 @@ mod tests {
                 .expect("fetch project row");
         assert_eq!(title, "Demo");
         assert_eq!(authors_json, "[]"); // DEFAULT '[]'
+
+        sqlx::query(
+            "INSERT INTO installed_dictionaries \
+             (dictionary_id, language, engine, version, dir_path, sha256, size_bytes) \
+             VALUES (?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind("ja-ipadic")
+        .bind("ja")
+        .bind("lindera-ipadic")
+        .bind("1")
+        .bind("/tmp/dictionaries/ja-ipadic/1")
+        .bind("abc")
+        .bind(123_i64)
+        .execute(&pool)
+        .await
+        .expect("insert dictionary row");
+
+        let version: String = sqlx::query_scalar(
+            "SELECT version FROM installed_dictionaries WHERE dictionary_id = ?",
+        )
+        .bind("ja-ipadic")
+        .fetch_one(&pool)
+        .await
+        .expect("fetch dictionary row");
+        assert_eq!(version, "1");
     }
 }

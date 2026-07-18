@@ -85,7 +85,12 @@ async fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
             t.push(".tmp");
             path.with_file_name(t)
         }
-        None => return Err(AppError::Other(format!("invalid write path: {}", path.display()))),
+        None => {
+            return Err(AppError::Other(format!(
+                "invalid write path: {}",
+                path.display()
+            )))
+        }
     };
     tokio::fs::write(&tmp, bytes).await?;
     // 目标已存在时先删（Windows rename 不覆盖）。删失败忽略：不存在时本就无需删。
@@ -203,9 +208,7 @@ pub async fn create_project_from_txt(
             write_json(&dir.join(file), chapter).await?;
         }
         // 初始 sidecar：只记 txt 文件名（不存全路径），sentences/blocks 稀疏空。
-        let txt_name = path
-            .file_name()
-            .map(|s| s.to_string_lossy().into_owned());
+        let txt_name = path.file_name().map(|s| s.to_string_lossy().into_owned());
         write_json(&dir.join("editor.json"), &EditorState::new(txt_name)).await?;
         Ok::<(), AppError>(())
     }
@@ -316,7 +319,11 @@ pub async fn update_project_meta(
     manifest.authors = authors.clone();
     manifest.source_lang = source_lang.clone();
     manifest.target_lang = target_lang.clone();
-    write_json(&project_dir(&app, &project_id)?.join("manifest.json"), &manifest).await?;
+    write_json(
+        &project_dir(&app, &project_id)?.join("manifest.json"),
+        &manifest,
+    )
+    .await?;
 
     projects::update_meta(
         &state.pool,
@@ -351,7 +358,10 @@ pub async fn delete_project(
     // （不等于根本身）。DB 损坏 / 未来 bug 都可能给出错误路径，这道校验避免删错目录 / 删整个根。
     let root = projects_dir(&app)?;
     let dir = PathBuf::from(&dir_path);
-    match (tokio::fs::canonicalize(&root).await, tokio::fs::canonicalize(&dir).await) {
+    match (
+        tokio::fs::canonicalize(&root).await,
+        tokio::fs::canonicalize(&dir).await,
+    ) {
         (Ok(canon_root), Ok(canon_dir))
             if canon_dir != canon_root && canon_dir.starts_with(&canon_root) =>
         {
@@ -426,7 +436,11 @@ pub async fn export_project(
     for (_, chapter) in &chapters {
         for block in &chapter.blocks {
             for sentence in &block.sentences {
-                if sentence.translation.as_ref().is_some_and(|t| !t.text.is_empty()) {
+                if sentence
+                    .translation
+                    .as_ref()
+                    .is_some_and(|t| !t.text.is_empty())
+                {
                     fine_translation = true;
                 }
                 if !sentence.tokens.is_empty() {
@@ -463,9 +477,9 @@ pub async fn export_project(
     for asset in &assets {
         // 资产在工程目录内（相对路径已由 sanitize + builder 内部约束）。缺文件报错，不打悬空引用包。
         let asset_path = dir.join(asset);
-        let asset_bytes = tokio::fs::read(&asset_path).await.map_err(|_| {
-            AppError::Other(format!("导出失败：缺少资产文件 `{asset}`"))
-        })?;
+        let asset_bytes = tokio::fs::read(&asset_path)
+            .await
+            .map_err(|_| AppError::Other(format!("导出失败：缺少资产文件 `{asset}`")))?;
         builder.add_asset(asset, &asset_bytes)?;
     }
     let bytes = builder.finish()?;
@@ -507,7 +521,10 @@ pub async fn export_project(
         None
     };
 
-    Ok(Some(ExportResult { file_name, imported }))
+    Ok(Some(ExportResult {
+        file_name,
+        imported,
+    }))
 }
 
 /// 把 issues 打包成一个 AppError，供前端在 catch 里解析展示（JSON 数组字符串）。
@@ -520,7 +537,13 @@ fn export_error(issues: Vec<ValidationIssue>) -> AppError {
 fn sanitize_file_name(title: &str) -> String {
     let cleaned: String = title
         .chars()
-        .map(|c| if r#"/\:*?"<>|"#.contains(c) || c.is_control() { '_' } else { c })
+        .map(|c| {
+            if r#"/\:*?"<>|"#.contains(c) || c.is_control() {
+                '_'
+            } else {
+                c
+            }
+        })
         .collect();
     let trimmed = cleaned.trim();
     if trimmed.is_empty() {
@@ -545,7 +568,11 @@ fn project_export_check(
     for (file, chapter) in chapters {
         for block in &chapter.blocks {
             // 块级：人工打标待复核。
-            if editor.blocks.get(&block.id).is_some_and(|b| b.review_needed) {
+            if editor
+                .blocks
+                .get(&block.id)
+                .is_some_and(|b| b.review_needed)
+            {
                 issues.push(ValidationIssue {
                     chapter_file: file.clone(),
                     block_id: block.id.clone(),
@@ -570,8 +597,10 @@ fn project_export_check(
                 let st = editor.sentences.get(&sentence.id);
 
                 // translated=true 但译文实际为空。
-                let translation_empty =
-                    sentence.translation.as_ref().is_none_or(|t| t.text.trim().is_empty());
+                let translation_empty = sentence
+                    .translation
+                    .as_ref()
+                    .is_none_or(|t| t.text.trim().is_empty());
                 if st.is_some_and(|s| s.translated) && translation_empty {
                     issues.push(ValidationIssue {
                         chapter_file: file.clone(),
