@@ -1,14 +1,16 @@
 //! SuzuRead 应用入口。
 //!
-//! W1: 启动时解析 app_data_dir → 初始化 SQLite 连接池并跑迁移 → 注入 AppState。
-//! 命令 / AI / 语言注册中心在后续周次接入。
+//! 启动时解析 app_data_dir → 初始化 SQLite 连接池并跑迁移 → 注入 AppState。
+//! W4 已加入 OpenAI-compatible 配置、系统 keyring 与连接测试。
 
+mod ai;
 mod asset;
 mod commands;
 mod db;
 mod dictionary;
 mod editor;
 mod error;
+mod lexicon;
 mod state;
 
 use tauri::Manager;
@@ -43,12 +45,17 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::health_check,
+            commands::ai::get_ai_settings,
+            commands::ai::save_ai_settings,
+            commands::ai::test_ai_connection,
             commands::dictionary::list_dictionary_resources,
             commands::dictionary::refresh_dictionary_catalog,
             commands::dictionary::install_dictionary,
             commands::dictionary::cancel_dictionary_install,
             commands::dictionary::remove_dictionary,
             commands::dictionary::tokenize_text,
+            commands::dictionary::tokenize_texts,
+            commands::dictionary::lookup_word,
             commands::package::import_package,
             commands::package::list_packages,
             commands::package::open_package,

@@ -7,6 +7,7 @@ pub mod dictionaries;
 pub mod packages;
 pub mod progress;
 pub mod projects;
+pub mod settings;
 
 use std::path::Path;
 
@@ -95,13 +96,14 @@ mod tests {
         .await
         .expect("insert dictionary row");
 
-        let version: String = sqlx::query_scalar(
-            "SELECT version FROM installed_dictionaries WHERE dictionary_id = ?",
+        let (version, resource_kind): (String, String) = sqlx::query_as(
+            "SELECT version, resource_kind FROM installed_dictionaries WHERE dictionary_id = ?",
         )
         .bind("ja-ipadic")
         .fetch_one(&pool)
         .await
         .expect("fetch dictionary row");
         assert_eq!(version, "1");
+        assert_eq!(resource_kind, "tokenizer");
     }
 }

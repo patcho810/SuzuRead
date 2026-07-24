@@ -6,7 +6,7 @@
 // 点词 → ask-token，点句 → ask-sentence（交给上层会话层处理）。
 import { reactive } from "vue";
 import type { Block, Sentence, Token } from "../../../types/srpkg";
-import type { ViewMode } from "../types";
+import type { TokenAnchor, ViewMode } from "../types";
 import { sentenceParts } from "../utils/sentenceParts";
 import { srpkgAssetUrl } from "../../../api/asset";
 
@@ -30,7 +30,7 @@ function imageUrl(src: string): string {
 }
 
 const emit = defineEmits<{
-  (e: "ask-token", token: Token, sentence: Sentence): void;
+  (e: "ask-token", token: Token, sentence: Sentence, anchor: TokenAnchor): void;
   (e: "ask-sentence", sentence: Sentence): void;
 }>();
 
@@ -46,6 +46,18 @@ function toLines(sentences: Sentence[]): Sentence[][] {
     }
   }
   return lines;
+}
+
+function askToken(event: MouseEvent, token: Token, sentence: Sentence) {
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+  emit("ask-token", token, sentence, {
+    top: rect.top,
+    right: rect.right,
+    bottom: rect.bottom,
+    left: rect.left,
+    width: rect.width,
+    height: rect.height,
+  });
 }
 </script>
 
@@ -98,7 +110,7 @@ function toLines(sentences: Sentence[]): Sentence[][] {
                   v-else
                   class="token"
                   type="button"
-                  @click.stop="emit('ask-token', part.token, sentence)"
+                  @click.stop="askToken($event, part.token, sentence)"
                 >
                   <ruby v-if="(viewMode === 'ruby' || viewMode === 'bilingual') && part.token.phonetic">
                     {{ part.text }}

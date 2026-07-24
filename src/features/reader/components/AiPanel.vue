@@ -1,50 +1,74 @@
 <script setup lang="ts">
-// 右侧面板容器：上半 AI 对话、下半查询历史。只做布局，事件透传给上层。
+import { onBeforeUnmount, ref } from "vue";
 import AiChat from "./AiChat.vue";
-import QueryHistory from "./QueryHistory.vue";
-import type { ChatMessage, QueryItem } from "../composables/useReaderConversation";
+import type { ChatMessage } from "../composables/useReaderConversation";
+import { useReaderPanelsStore } from "../../../stores/readerPanels";
 
-defineProps<{
-  messages: ChatMessage[];
-  queryHistory: QueryItem[];
-}>();
+defineProps<{ messages: ChatMessage[] }>();
+const emit = defineEmits<{ (e: "ask", text: string): void }>();
+const panels = useReaderPanelsStore();
+const previewWidth = ref(panels.prefs.aiWidth);
+let dragging = false;
 
-const emit = defineEmits<{
-  (e: "ask", text: string): void;
-}>();
+function move(event: PointerEvent) {
+  if (!dragging) return;
+  previewWidth.value = Math.min(520, Math.max(280, window.innerWidth - event.clientX));
+  document.documentElement.style.cursor = "col-resize";
+}
+
+function stop() {
+  if (!dragging) return;
+  dragging = false;
+  panels.setAiWidth(previewWidth.value);
+  document.documentElement.style.cursor = "";
+  window.removeEventListener("pointermove", move);
+  window.removeEventListener("pointerup", stop);
+}
+
+function start(event: PointerEvent) {
+  event.preventDefault();
+  dragging = true;
+  previewWidth.value = panels.prefs.aiWidth;
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", stop, { once: true });
+}
+
+function resizeWithKeyboard(event: KeyboardEvent) {
+  if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+  event.preventDefault();
+  panels.setAiWidth(panels.prefs.aiWidth + (event.key === "ArrowLeft" ? 16 : -16));
+}
+
+onBeforeUnmount(stop);
 </script>
 
 <template>
   <aside class="ai-panel">
-    <AiChat :messages="messages" @ask="emit('ask', $event)" />
-    <QueryHistory :items="queryHistory" />
+    <div
+      class="panel-resizer"
+      role="separator"
+      aria-label="调整 AI 面板宽度"
+      aria-orientation="vertical"
+      :aria-valuenow="panels.prefs.aiWidth"
+      aria-valuemin="280"
+      aria-valuemax="520"
+      tabindex="0"
+      @pointerdown="start"
+      @keydown="resizeWithKeyboard"
+    />
+    <AiChat
+      class="panel-pane"
+      :messages="messages"
+      @ask="emit('ask', $event)"
+      @close="panels.prefs.aiOpen = false"
+    />
   </aside>
 </template>
 
 <style scoped>
-.ai-panel {
-  min-width: 0;
-  display: grid;
-  grid-template-rows: minmax(0, 1fr) 236px;
-  background: var(--r-panel-bg, #181a19);
-}
-
-@media (max-width: 960px) {
-  .ai-panel {
-    grid-template-columns: 1fr 1fr;
-    grid-template-rows: 1fr;
-  }
-
-  .ai-panel :deep(.ai-chat) {
-    border-right: 1px solid var(--r-border, #30332f);
-    border-bottom: 0;
-  }
-}
-
-@media (max-width: 680px) {
-  .ai-panel {
-    grid-template-columns: 1fr;
-    grid-template-rows: 1fr 220px;
-  }
-}
+.ai-panel { position: relative; min-width: 0; min-height: 0; overflow: hidden; border-left: 1px solid var(--r-border); background: var(--r-panel-bg); }
+.panel-pane { height: 100%; }
+.panel-resizer { position: absolute; z-index: 3; inset: 0 auto 0 -4px; width: 8px; cursor: col-resize; touch-action: none; }
+.panel-resizer::after { content: ""; position: absolute; inset: 0 auto 0 3px; width: 1px; background: transparent; }
+.panel-resizer:hover::after, .panel-resizer:focus-visible::after { background: var(--r-accent); }
 </style>

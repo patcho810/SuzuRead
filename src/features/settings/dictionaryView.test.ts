@@ -4,6 +4,7 @@ import { formatBytes, progressPercent, resourceAction } from "./dictionaryView";
 
 const base: DictionaryResource = {
   id: "ja-ipadic",
+  kind: "tokenizer",
   language: "ja",
   displayName: "日本語 IPAdic",
   engine: "lindera-ipadic",
@@ -29,10 +30,11 @@ describe("dictionary settings state", () => {
   it("selects the command for each lifecycle state", () => {
     expect(resourceAction(base, undefined)).toBe("install");
     expect(resourceAction(base, downloading)).toBe("cancel");
-    const installed = {
+    const installed: DictionaryResource = {
       ...base,
       installed: {
         dictionaryId: "ja-ipadic",
+        resourceKind: "tokenizer",
         language: "ja",
         engine: "lindera-ipadic",
         version: "2",

@@ -2,6 +2,7 @@
 // AI 对话：气泡流 + 提问框。消费上层传入的 messages，提问经 ask 事件回抛。
 // 目前是 mock 数据（W3）；W4 换成真流式时本组件不用动，只改 useReaderConversation。
 import { ref } from "vue";
+import { X } from "@lucide/vue";
 import type { ChatMessage } from "../composables/useReaderConversation";
 
 defineProps<{
@@ -10,6 +11,7 @@ defineProps<{
 
 const emit = defineEmits<{
   (e: "ask", text: string): void;
+  (e: "close"): void;
 }>();
 
 const draft = ref("");
@@ -26,7 +28,15 @@ function submit() {
 
 <template>
   <section class="ai-chat">
-    <div class="panel-title">AI · 提问</div>
+    <header class="panel-title">
+      <div>
+        <strong>AI 提问</strong>
+        <span>句子解释与自由提问</span>
+      </div>
+      <button type="button" aria-label="关闭 AI 面板" @click="emit('close')">
+        <X :size="16" />
+      </button>
+    </header>
     <div class="chat-stream">
       <div
         v-for="item in messages"
@@ -48,16 +58,53 @@ function submit() {
 .ai-chat {
   min-height: 0;
   padding: 18px;
-  border-bottom: 1px solid var(--r-border, #30332f);
   display: flex;
   flex-direction: column;
 }
 
 .panel-title {
-  color: var(--r-text-faint, #9f9d96);
-  font-size: 14px;
-  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   margin-bottom: 14px;
+}
+
+.panel-title div {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.panel-title strong {
+  color: var(--r-text, #f3f1ea);
+  font-size: 14px;
+}
+
+.panel-title span {
+  color: var(--r-text-faint, #9f9d96);
+  font-size: 11px;
+}
+
+.panel-title button {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: var(--r-text-faint, #9f9d96);
+  background: transparent;
+  cursor: pointer;
+}
+
+.panel-title button:hover,
+.panel-title button:focus-visible {
+  border-color: var(--r-border, #30332f);
+  color: var(--r-text, #f3f1ea);
+  outline: none;
 }
 
 .chat-stream {
@@ -121,5 +168,10 @@ function submit() {
   border-radius: 10px;
   font-size: 20px;
   cursor: pointer;
+}
+
+.ask-box button:active,
+.panel-title button:active {
+  transform: translateY(1px);
 }
 </style>

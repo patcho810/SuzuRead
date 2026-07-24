@@ -4,6 +4,7 @@ import type { Token } from "../types/srpkg";
 
 export interface InstalledDictionary {
   dictionaryId: string;
+  resourceKind: DictionaryResourceKind;
   language: string;
   engine: string;
   version: string;
@@ -14,6 +15,7 @@ export interface InstalledDictionary {
 
 export interface DictionaryResource {
   id: string;
+  kind: DictionaryResourceKind;
   language: string;
   displayName: string;
   engine: string;
@@ -40,6 +42,38 @@ export type TokenizeTextResult =
   | { status: "missing_dictionary"; language: string }
   | { status: "unsupported_language"; language: string };
 
+export type DictionaryResourceKind = "tokenizer" | "lexicon";
+
+export type TokenizeTextsResult =
+  | { status: "ok"; tokens: Token[][] }
+  | { status: "missing_dictionary"; language: string }
+  | { status: "unsupported_language"; language: string };
+
+export interface DictionaryGloss {
+  language: string;
+  text: string;
+}
+
+export interface DictionarySense {
+  pos: string[];
+  glosses: DictionaryGloss[];
+}
+
+export interface DictionaryLookupEntry {
+  sequence: number;
+  headwords: string[];
+  readings: string[];
+  common: boolean;
+  matchKind: "lemma" | "surface" | "reading";
+  senses: DictionarySense[];
+}
+
+export type LookupWordResult =
+  | { status: "ok"; entries: DictionaryLookupEntry[] }
+  | { status: "not_found" }
+  | { status: "missing_dictionary"; language: string; kind: "lexicon" }
+  | { status: "unsupported_language"; language: string };
+
 export function listDictionaryResources(): Promise<DictionaryResource[]> {
   return invoke("list_dictionary_resources");
 }
@@ -62,6 +96,20 @@ export function removeDictionary(dictionaryId: string): Promise<void> {
 
 export function tokenizeText(language: string, text: string): Promise<TokenizeTextResult> {
   return invoke("tokenize_text", { language, text });
+}
+
+export function tokenizeTexts(language: string, texts: string[]): Promise<TokenizeTextsResult> {
+  return invoke("tokenize_texts", { language, texts });
+}
+
+export function lookupWord(input: {
+  language: string;
+  preferredGlossLanguage: string;
+  surface: string;
+  lemma: string | null;
+  phonetic: string | null;
+}): Promise<LookupWordResult> {
+  return invoke("lookup_word", input);
 }
 
 export function onDictionaryInstallProgress(

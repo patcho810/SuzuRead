@@ -8,6 +8,7 @@ use std::{
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use zip::ZipArchive;
 use zip::{write::SimpleFileOptions, CompressionMethod, ZipWriter};
 
 const REQUIRED_FILES: [&str; 7] = [
@@ -37,6 +38,7 @@ struct PackageMetadata {
 #[serde(rename_all = "camelCase")]
 struct CatalogEntry {
     id: String,
+    kind: &'static str,
     language: String,
     display_name: String,
     engine: String,
@@ -51,8 +53,13 @@ struct CatalogEntry {
 
 fn main() -> Result<()> {
     let args = env::args_os().skip(1).collect::<Vec<_>>();
+    if args.len() == 2 && args[0] == "--verify" {
+        return verify_archive(Path::new(&args[1]));
+    }
     if args.len() != 3 {
-        bail!("usage: dictionary-pack <compiled-dictionary-dir> <metadata.json> <output-dir>");
+        bail!(
+            "usage: dictionary-pack <compiled-dictionary-dir> <metadata.json> <output-dir>\n       dictionary-pack --verify <released.zip>"
+        );
     }
     let input = PathBuf::from(&args[0]);
     let metadata_path = PathBuf::from(&args[1]);
@@ -77,12 +84,14 @@ fn main() -> Result<()> {
     }
 
     fs::create_dir_all(&output)?;
+    verify_dictionary(&input)?;
     let archive_path = output.join(format!("{}-{}.zip", metadata.id, metadata.version));
     let installed_bytes = write_archive(&input, &archive_path)?;
     let archive_bytes = fs::metadata(&archive_path)?.len();
     let archive_sha256 = sha256_file(&archive_path)?;
     let entry = CatalogEntry {
         id: metadata.id,
+        kind: "tokenizer",
         language: metadata.language,
         display_name: metadata.display_name,
         engine: metadata.engine,
@@ -98,6 +107,73 @@ fn main() -> Result<()> {
     fs::write(&entry_path, serde_json::to_vec_pretty(&entry)?)?;
     println!("archive: {}", archive_path.display());
     println!("catalog entry: {}", entry_path.display());
+    Ok(())
+}
+
+fn verify_archive(archive_path: &Path) -> Result<()> {
+    let suffix = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_nanos();
+    let root = env::temp_dir().join(format!("suzuread-ipadic-verify-{suffix}"));
+    fs::create_dir_all(&root)?;
+    let result = (|| {
+        let file = File::open(archive_path)?;
+        let mut archive = ZipArchive::new(file)?;
+        let allowed = REQUIRED_FILES
+            .into_iter()
+            .chain(["LICENSE.txt"])
+            .collect::<std::collections::HashSet<_>>();
+        let mut seen = std::collections::HashSet::new();
+        for index in 0..archive.len() {
+            let mut entry = archive.by_index(index)?;
+            let name = entry.name().to_string();
+            if entry.is_dir() || !allowed.contains(name.as_str()) || !seen.insert(name.clone()) {
+                bail!("unexpected or duplicate archive entry `{name}`");
+            }
+            let mut output = File::create(root.join(&name))?;
+            std::io::copy(&mut entry, &mut output)?;
+        }
+        if seen.len() != allowed.len() {
+            bail!("released archive is missing required files");
+        }
+        verify_dictionary(&root)
+    })();
+    let _ = fs::remove_dir_all(&root);
+    result?;
+    println!("verified: {}", archive_path.display());
+    Ok(())
+}
+
+fn verify_dictionary(input: &Path) -> Result<()> {
+    let tokenizer = srpkg_lang::registry::load("ja", input)
+        .context("load generated IPAdic dictionary")?
+        .context("Japanese tokenizer feature is unavailable")?;
+    let tokens = tokenizer
+        .tokenize("日本語をテストします。")
+        .context("run IPAdic golden sentence")?;
+    let japanese = tokens
+        .iter()
+        .find(|token| token.surface == "日本語")
+        .context("golden sentence did not contain 日本語")?;
+    if japanese.lemma.as_deref() != Some("日本語")
+        || japanese.phonetic.as_deref() != Some("にほんご")
+        || japanese.pos.as_deref() != Some("名詞")
+        || (japanese.s, japanese.e) != (0, 3)
+    {
+        bail!("unexpected 日本語 token fields: {japanese:?}");
+    }
+
+    let supplementary = tokenizer
+        .tokenize("𩸽を食べる")
+        .context("tokenize supplementary-plane character")?;
+    if supplementary.first().map(|token| token.s) != Some(0)
+        || supplementary.first().map(|token| token.e) != Some(2)
+    {
+        bail!("supplementary-plane UTF-16 offsets are invalid");
+    }
+    if !tokenizer.tokenize("  \t\n")?.is_empty() {
+        bail!("whitespace-only input must return no tokens");
+    }
     Ok(())
 }
 

@@ -1,0 +1,199 @@
+@font-face {
+  font-family: "Plus Jakarta Sans";
+  src: url("../assets/fonts/PlusJakartaSans-Variable.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Source Serif 4";
+  src: url("../assets/fonts/SourceSerif4-Variable.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 200 900;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Inter";
+  src: url("../assets/fonts/Inter-Variable.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: light;
+  --font-ui: "Plus Jakarta Sans", "Noto Sans SC", "Microsoft YaHei UI", system-ui, sans-serif;
+  --font-reader: "Source Serif 4", "Noto Serif CJK JP", "Yu Mincho", "Hiragino Mincho ProN", serif;
+  --font-label: "Inter", "Noto Sans SC", system-ui, sans-serif;
+  --accent: #FF8C00;
+  --accent-hover: #E07B00;
+  --accent-soft: #FFF3E0;
+  --bg: #F9F7F2;
+  --surface: #FFFFFF;
+  --surface-raised: #FFFFFF;
+  --surface-muted: #F0EBE1;
+  --paper: #F9F7F2;
+  --text: #5D4037;
+  --text-muted: #8D6E63;
+  --text-faint: #BCAAA4;
+  --border: #E8E0D5;
+  --border-strong: #D7CCC8;
+  --danger: #D32F2F;
+  --success: #388E3C;
+  --shadow-sm: 0 2px 8px rgba(93, 64, 55, 0.06);
+  --shadow-md: 0 8px 24px rgba(93, 64, 55, 0.12);
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --titlebar-height: 56px;
+  --rail-width: 80px;
+  --z-titlebar: 40;
+  --z-menu: 60;
+  --z-popover: 80;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --accent: #FF9800;
+  --accent-hover: #FFB74D;
+  --accent-soft: #3E2723;
+  --bg: #1E1B18;
+  --surface: #282420;
+  --surface-raised: #302A25;
+  --surface-muted: #38312B;
+  --paper: #282420;
+  --text: #EFEBE9;
+  --text-muted: #D7CCC8;
+  --text-faint: #A1887F;
+  --border: #4E3C36;
+  --border-strong: #5D4037;
+  --danger: #EF5350;
+  --success: #66BB6A;
+  --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.3);
+  --shadow-md: 0 16px 40px rgba(0, 0, 0, 0.4);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+
+body {
+  color: var(--text);
+  background: var(--bg);
+  font-family: var(--font-ui);
+  font-size: 14px;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+}
+
+button {
+  -webkit-tap-highlight-color: transparent;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--text-faint) 60%, transparent);
+  background-clip: padding-box;
+}
+
+.route-view {
+  width: min(1180px, 100%);
+  margin: 0 auto;
+  padding: 34px 38px 52px;
+}
+
+.view-title {
+  margin: 0;
+  color: var(--text);
+  font-size: 25px;
+  font-weight: 720;
+  letter-spacing: 0;
+}
+
+.view-description {
+  margin: 7px 0 0;
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.surface-button {
+  min-height: 36px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 0 13px;
+  color: var(--text);
+  background: var(--surface-raised);
+  cursor: pointer;
+}
+
+.surface-button:hover {
+  border-color: var(--border-strong);
+  background: var(--surface);
+}
+
+.surface-button:active {
+  transform: translateY(1px);
+}
+
+.surface-button--primary {
+  border-color: var(--accent);
+  color: #fff8f2;
+  background: var(--accent);
+}
+
+.surface-button--primary:hover {
+  border-color: var(--accent-hover);
+  background: var(--accent-hover);
+}
+
+@media (max-width: 760px) {
+  .route-view {
+    padding: 24px 20px 40px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

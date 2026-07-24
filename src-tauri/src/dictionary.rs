@@ -22,6 +22,7 @@ use zip::ZipArchive;
 use crate::{
     db::dictionaries::{self, InstalledDictionary, InstalledDictionaryPublic},
     error::{AppError, Result},
+    lexicon::{DictionaryLookupEntry, JmdictLexicon},
 };
 
 const CATALOG_SCHEMA: u32 = 1;
@@ -30,7 +31,7 @@ const DEFAULT_CATALOG_URL: &str =
 const PROGRESS_EVENT: &str = "dictionary-install-progress";
 const MAX_ARCHIVE_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_EXTRACTED_BYTES: u64 = 512 * 1024 * 1024;
-const REQUIRED_FILES: [&str; 7] = [
+const TOKENIZER_REQUIRED_FILES: [&str; 8] = [
     "char_def.bin",
     "dict.da",
     "dict.vals",
@@ -38,7 +39,28 @@ const REQUIRED_FILES: [&str; 7] = [
     "dict.wordsidx",
     "matrix.mtx",
     "unk.bin",
+    "LICENSE.txt",
 ];
+const LEXICON_REQUIRED_FILES: [&str; 3] = ["jmdict.sqlite3", "LICENSE.txt", "SOURCE.json"];
+const MAX_BATCH_TEXTS: usize = 256;
+const MAX_BATCH_UTF8_BYTES: usize = 1024 * 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ResourceKind {
+    #[default]
+    Tokenizer,
+    Lexicon,
+}
+
+impl ResourceKind {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Tokenizer => "tokenizer",
+            Self::Lexicon => "lexicon",
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -51,6 +73,8 @@ pub struct DictionaryCatalog {
 #[serde(rename_all = "camelCase")]
 pub struct DictionaryCatalogEntry {
     pub id: String,
+    #[serde(default)]
+    pub kind: ResourceKind,
     pub language: String,
     pub display_name: String,
     pub engine: String,
@@ -95,8 +119,39 @@ pub enum TokenizeTextResult {
     },
 }
 
+#[derive(Debug, Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum TokenizeTextsResult {
+    Ok {
+        tokens: Vec<Vec<srpkg_core::manifest::Token>>,
+    },
+    MissingDictionary {
+        language: String,
+    },
+    UnsupportedLanguage {
+        language: String,
+    },
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum LookupWordResult {
+    Ok {
+        entries: Vec<DictionaryLookupEntry>,
+    },
+    NotFound,
+    MissingDictionary {
+        language: String,
+        kind: ResourceKind,
+    },
+    UnsupportedLanguage {
+        language: String,
+    },
+}
+
 type SharedTokenizer = Arc<dyn srpkg_lang::Tokenizer>;
 type TokenizerCache = HashMap<String, (String, SharedTokenizer)>;
+type LexiconCache = HashMap<String, (String, Arc<JmdictLexicon>)>;
 
 pub struct DictionaryManager {
     root: PathBuf,
@@ -105,6 +160,7 @@ pub struct DictionaryManager {
     pool: SqlitePool,
     installs: Mutex<HashMap<String, Arc<AtomicBool>>>,
     tokenizers: Mutex<TokenizerCache>,
+    lexicons: Mutex<LexiconCache>,
 }
 
 impl DictionaryManager {
@@ -129,6 +185,7 @@ impl DictionaryManager {
             pool,
             installs: Mutex::new(HashMap::new()),
             tokenizers: Mutex::new(HashMap::new()),
+            lexicons: Mutex::new(HashMap::new()),
         })
     }
 
@@ -210,7 +267,7 @@ impl DictionaryManager {
         if let Some(installed) = dictionaries::find_by_id(&self.pool, dictionary_id).await? {
             remove_managed_dir(&self.root, Path::new(&installed.dir_path)).await?;
             dictionaries::delete(&self.pool, dictionary_id).await?;
-            self.tokenizers.lock().await.remove(&installed.language);
+            self.clear_resource_cache(&installed).await;
         }
         Ok(())
     }
@@ -220,7 +277,13 @@ impl DictionaryManager {
         if !srpkg_lang::registry::is_supported(&primary) {
             return Ok(TokenizeTextResult::UnsupportedLanguage { language: primary });
         }
-        let Some(installed) = dictionaries::find_by_language(&self.pool, &primary).await? else {
+        let Some(installed) = dictionaries::find_by_language_and_kind(
+            &self.pool,
+            &primary,
+            ResourceKind::Tokenizer.as_str(),
+        )
+        .await?
+        else {
             return Ok(TokenizeTextResult::MissingDictionary { language: primary });
         };
         let cache_key = format!("{}:{}", installed.dictionary_id, installed.version);
@@ -244,6 +307,137 @@ impl DictionaryManager {
             .tokenize(text)
             .map_err(|error| AppError::Other(error.to_string()))?;
         Ok(TokenizeTextResult::Ok { tokens })
+    }
+
+    pub async fn tokenize_many(
+        &self,
+        language: &str,
+        texts: &[String],
+    ) -> Result<TokenizeTextsResult> {
+        if texts.len() > MAX_BATCH_TEXTS
+            || texts
+                .iter()
+                .try_fold(0usize, |total, text| total.checked_add(text.len()))
+                .is_none_or(|total| total > MAX_BATCH_UTF8_BYTES)
+        {
+            return Err(AppError::Other(
+                "tokenize batch exceeds 256 texts or 1 MiB".into(),
+            ));
+        }
+        let primary = primary_subtag(language);
+        if !srpkg_lang::registry::is_supported(&primary) {
+            return Ok(TokenizeTextsResult::UnsupportedLanguage { language: primary });
+        }
+        let Some(installed) = dictionaries::find_by_language_and_kind(
+            &self.pool,
+            &primary,
+            ResourceKind::Tokenizer.as_str(),
+        )
+        .await?
+        else {
+            return Ok(TokenizeTextsResult::MissingDictionary { language: primary });
+        };
+        let tokenizer = self.cached_tokenizer(&primary, &installed).await?;
+        let mut output = Vec::with_capacity(texts.len());
+        for text in texts {
+            output.push(
+                tokenizer
+                    .tokenize(text)
+                    .map_err(|error| AppError::Other(error.to_string()))?,
+            );
+        }
+        Ok(TokenizeTextsResult::Ok { tokens: output })
+    }
+
+    pub async fn lookup_word(
+        &self,
+        language: &str,
+        preferred_gloss_language: &str,
+        surface: &str,
+        lemma: Option<&str>,
+        phonetic: Option<&str>,
+    ) -> Result<LookupWordResult> {
+        let primary = primary_subtag(language);
+        if primary != "ja" {
+            return Ok(LookupWordResult::UnsupportedLanguage { language: primary });
+        }
+        let Some(installed) = dictionaries::find_by_language_and_kind(
+            &self.pool,
+            &primary,
+            ResourceKind::Lexicon.as_str(),
+        )
+        .await?
+        else {
+            return Ok(LookupWordResult::MissingDictionary {
+                language: primary,
+                kind: ResourceKind::Lexicon,
+            });
+        };
+        let lexicon = self.cached_lexicon(&primary, &installed).await?;
+        let entries = lexicon
+            .lookup(preferred_gloss_language, surface, lemma, phonetic)
+            .await?;
+        if entries.is_empty() {
+            Ok(LookupWordResult::NotFound)
+        } else {
+            Ok(LookupWordResult::Ok { entries })
+        }
+    }
+
+    async fn cached_tokenizer(
+        &self,
+        language: &str,
+        installed: &InstalledDictionary,
+    ) -> Result<SharedTokenizer> {
+        let cache_key = format!("{}:{}", installed.dictionary_id, installed.version);
+        let mut cache = self.tokenizers.lock().await;
+        if let Some((key, tokenizer)) = cache.get(language) {
+            if key == &cache_key {
+                return Ok(tokenizer.clone());
+            }
+        }
+        let tokenizer = load_installed_tokenizer(installed)?;
+        cache.insert(language.to_string(), (cache_key, tokenizer.clone()));
+        Ok(tokenizer)
+    }
+
+    async fn cached_lexicon(
+        &self,
+        language: &str,
+        installed: &InstalledDictionary,
+    ) -> Result<Arc<JmdictLexicon>> {
+        if installed.engine != "jmdict-sqlite" {
+            return Err(AppError::Other(format!(
+                "unsupported lexicon engine `{}`",
+                installed.engine
+            )));
+        }
+        let cache_key = format!("{}:{}", installed.dictionary_id, installed.version);
+        {
+            let cache = self.lexicons.lock().await;
+            if let Some((key, lexicon)) = cache.get(language) {
+                if key == &cache_key {
+                    return Ok(lexicon.clone());
+                }
+            }
+        }
+        let lexicon = Arc::new(JmdictLexicon::open(Path::new(&installed.dir_path)).await?);
+        self.lexicons
+            .lock()
+            .await
+            .insert(language.to_string(), (cache_key, lexicon.clone()));
+        Ok(lexicon)
+    }
+
+    async fn clear_resource_cache(&self, installed: &InstalledDictionary) {
+        match installed.resource_kind.as_str() {
+            "lexicon" => {
+                self.lexicons.lock().await.remove(&installed.language);
+            }
+            _ => {
+                self.tokenizers.lock().await.remove(&installed.language);
+            }
+        }
     }
 
     async fn install_inner(
@@ -275,11 +469,13 @@ impl DictionaryManager {
             let archive_path_clone = archive_path.clone();
             let extracted_path_clone = extracted_path.clone();
             let installed_limit = entry.installed_bytes.min(MAX_EXTRACTED_BYTES);
+            let resource_kind = entry.kind;
             tauri::async_runtime::spawn_blocking(move || {
                 extract_dictionary_archive(
                     &archive_path_clone,
                     &extracted_path_clone,
                     installed_limit,
+                    resource_kind,
                 )
             })
             .await
@@ -288,18 +484,46 @@ impl DictionaryManager {
             })??;
 
             check_cancelled(cancel)?;
-            let tokenizer = srpkg_lang::registry::load(&entry.language, &extracted_path)
-                .map_err(|error| AppError::Other(format!("dictionary validation failed: {error}")))?
-                .ok_or_else(|| {
-                    AppError::Other(format!("unsupported language `{}`", entry.language))
-                })?;
-            tokenizer.tokenize("テスト").map_err(|error| {
-                AppError::Other(format!("dictionary smoke test failed: {error}"))
-            })?;
+            match entry.kind {
+                ResourceKind::Tokenizer => {
+                    let tokenizer = srpkg_lang::registry::load(&entry.language, &extracted_path)
+                        .map_err(|error| {
+                            AppError::Other(format!("dictionary validation failed: {error}"))
+                        })?
+                        .ok_or_else(|| {
+                            AppError::Other(format!("unsupported language `{}`", entry.language))
+                        })?;
+                    tokenizer.tokenize("テスト").map_err(|error| {
+                        AppError::Other(format!("dictionary smoke test failed: {error}"))
+                    })?;
+                }
+                ResourceKind::Lexicon => {
+                    let lexicon = JmdictLexicon::open(&extracted_path)
+                        .await
+                        .map_err(|error| {
+                            AppError::Other(format!("lexicon validation failed: {error}"))
+                        })?;
+                    let entries = lexicon
+                        .lookup("eng", "日本語", Some("日本語"), Some("にほんご"))
+                        .await?;
+                    if entries.is_empty() {
+                        return Err(AppError::Other(
+                            "lexicon smoke test returned no entry for 日本語".into(),
+                        ));
+                    }
+                }
+            }
 
             emit_progress(app, entry, "installing", entry.archive_bytes)?;
             self.activate_install(entry, &extracted_path).await?;
-            self.tokenizers.lock().await.remove(&entry.language);
+            match entry.kind {
+                ResourceKind::Tokenizer => {
+                    self.tokenizers.lock().await.remove(&entry.language);
+                }
+                ResourceKind::Lexicon => {
+                    self.lexicons.lock().await.remove(&entry.language);
+                }
+            }
             emit_progress(app, entry, "complete", entry.archive_bytes)?;
             Ok(())
         }
@@ -383,6 +607,7 @@ impl DictionaryManager {
         let previous = dictionaries::find_by_id(&self.pool, &entry.id).await?;
         let installed = InstalledDictionary {
             dictionary_id: entry.id.clone(),
+            resource_kind: entry.kind.as_str().to_string(),
             language: entry.language.clone(),
             engine: entry.engine.clone(),
             version: entry.version.clone(),
@@ -471,12 +696,19 @@ fn validate_catalog(catalog: &DictionaryCatalog) -> Result<()> {
         )));
     }
     let mut ids = HashSet::new();
+    let mut language_kinds = HashSet::new();
     for entry in &catalog.resources {
         validate_entry(entry)?;
         if !ids.insert(entry.id.as_str()) {
             return Err(AppError::Other(format!(
                 "duplicate dictionary id `{}`",
                 entry.id
+            )));
+        }
+        if !language_kinds.insert((entry.language.as_str(), entry.kind)) {
+            return Err(AppError::Other(format!(
+                "duplicate {:?} resource for language `{}`",
+                entry.kind, entry.language
             )));
         }
     }
@@ -489,7 +721,12 @@ fn validate_entry(entry: &DictionaryCatalogEntry) -> Result<()> {
             "dictionary id/version contains unsafe characters".into(),
         ));
     }
-    if entry.engine != "lindera-ipadic" || entry.language != "ja" {
+    let supported = matches!(
+        (entry.kind, entry.engine.as_str(), entry.language.as_str()),
+        (ResourceKind::Tokenizer, "lindera-ipadic", "ja")
+            | (ResourceKind::Lexicon, "jmdict-sqlite", "ja")
+    );
+    if !supported {
         return Err(AppError::Other(format!(
             "unsupported dictionary resource `{}`",
             entry.id
@@ -532,15 +769,20 @@ fn validate_remote_url(value: &str) -> Result<()> {
     Ok(())
 }
 
-fn extract_dictionary_archive(archive_path: &Path, output_dir: &Path, limit: u64) -> Result<()> {
+fn extract_dictionary_archive(
+    archive_path: &Path,
+    output_dir: &Path,
+    limit: u64,
+    kind: ResourceKind,
+) -> Result<()> {
     std::fs::create_dir_all(output_dir)?;
     let file = File::open(archive_path)?;
     let mut archive = ZipArchive::new(file)?;
-    let allowed = REQUIRED_FILES
-        .iter()
-        .copied()
-        .chain(["LICENSE.txt"])
-        .collect::<HashSet<_>>();
+    let required: &[&str] = match kind {
+        ResourceKind::Tokenizer => &TOKENIZER_REQUIRED_FILES,
+        ResourceKind::Lexicon => &LEXICON_REQUIRED_FILES,
+    };
+    let allowed = required.iter().copied().collect::<HashSet<_>>();
     let mut seen = HashSet::new();
     let mut total = 0u64;
     for index in 0..archive.len() {
@@ -574,10 +816,10 @@ fn extract_dictionary_archive(archive_path: &Path, output_dir: &Path, limit: u64
             output.write_all(&buffer[..read])?;
         }
     }
-    for required in REQUIRED_FILES {
-        if !seen.contains(required) {
+    for required_file in required {
+        if !seen.contains(*required_file) {
             return Err(AppError::Other(format!(
-                "dictionary archive is missing `{required}`"
+                "dictionary archive is missing `{required_file}`"
             )));
         }
     }
@@ -676,6 +918,7 @@ mod tests {
     fn entry() -> DictionaryCatalogEntry {
         DictionaryCatalogEntry {
             id: "ja-ipadic".into(),
+            kind: ResourceKind::Tokenizer,
             language: "ja".into(),
             display_name: "日本語 IPAdic".into(),
             engine: "lindera-ipadic".into(),
@@ -702,6 +945,24 @@ mod tests {
             resources: vec![value.clone(), value],
         })
         .is_err());
+
+        let mut lexicon = entry();
+        lexicon.id = "ja-jmdict".into();
+        lexicon.kind = ResourceKind::Lexicon;
+        lexicon.engine = "jmdict-sqlite".into();
+        validate_catalog(&DictionaryCatalog {
+            schema_version: 1,
+            resources: vec![entry(), lexicon],
+        })
+        .unwrap();
+
+        let mut second_tokenizer = entry();
+        second_tokenizer.id = "ja-ipadic-alt".into();
+        assert!(validate_catalog(&DictionaryCatalog {
+            schema_version: 1,
+            resources: vec![entry(), second_tokenizer],
+        })
+        .is_err());
     }
 
     #[test]
@@ -723,10 +984,10 @@ mod tests {
             std::env::temp_dir().join(format!("suzuread-dictionary-test-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         let archive = root.join("valid.zip");
-        write_test_archive(&archive, REQUIRED_FILES.as_slice(), 8);
+        write_test_archive(&archive, TOKENIZER_REQUIRED_FILES.as_slice(), 8);
         let output = root.join("out");
-        extract_dictionary_archive(&archive, &output, 1024).unwrap();
-        for name in REQUIRED_FILES {
+        extract_dictionary_archive(&archive, &output, 1024, ResourceKind::Tokenizer).unwrap();
+        for name in TOKENIZER_REQUIRED_FILES {
             assert!(output.join(name).is_file());
         }
         std::fs::remove_dir_all(root).unwrap();
@@ -739,20 +1000,36 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
 
         let missing = root.join("missing.zip");
-        write_test_archive(&missing, &REQUIRED_FILES[..6], 8);
-        assert!(extract_dictionary_archive(&missing, &root.join("missing-out"), 1024).is_err());
+        write_test_archive(&missing, &TOKENIZER_REQUIRED_FILES[..6], 8);
+        assert!(extract_dictionary_archive(
+            &missing,
+            &root.join("missing-out"),
+            1024,
+            ResourceKind::Tokenizer,
+        )
+        .is_err());
 
-        let mut names = REQUIRED_FILES.to_vec();
+        let mut names = TOKENIZER_REQUIRED_FILES.to_vec();
         names.push("../escape");
         let unexpected = root.join("unexpected.zip");
         write_test_archive(&unexpected, &names, 8);
-        assert!(
-            extract_dictionary_archive(&unexpected, &root.join("unexpected-out"), 1024).is_err()
-        );
+        assert!(extract_dictionary_archive(
+            &unexpected,
+            &root.join("unexpected-out"),
+            1024,
+            ResourceKind::Tokenizer,
+        )
+        .is_err());
 
         let oversized = root.join("oversized.zip");
-        write_test_archive(&oversized, REQUIRED_FILES.as_slice(), 64);
-        assert!(extract_dictionary_archive(&oversized, &root.join("oversized-out"), 100).is_err());
+        write_test_archive(&oversized, TOKENIZER_REQUIRED_FILES.as_slice(), 64);
+        assert!(extract_dictionary_archive(
+            &oversized,
+            &root.join("oversized-out"),
+            100,
+            ResourceKind::Tokenizer,
+        )
+        .is_err());
 
         std::fs::remove_dir_all(root).unwrap();
     }

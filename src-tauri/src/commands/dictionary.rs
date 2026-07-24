@@ -1,7 +1,7 @@
 use tauri::{AppHandle, State};
 
 use crate::{
-    dictionary::{DictionaryResource, TokenizeTextResult},
+    dictionary::{DictionaryResource, LookupWordResult, TokenizeTextResult, TokenizeTextsResult},
     error::Result,
     state::AppState,
 };
@@ -49,4 +49,34 @@ pub async fn tokenize_text(
     text: String,
 ) -> Result<TokenizeTextResult> {
     state.dictionaries.tokenize(&language, &text).await
+}
+
+#[tauri::command]
+pub async fn tokenize_texts(
+    state: State<'_, AppState>,
+    language: String,
+    texts: Vec<String>,
+) -> Result<TokenizeTextsResult> {
+    state.dictionaries.tokenize_many(&language, &texts).await
+}
+
+#[tauri::command]
+pub async fn lookup_word(
+    state: State<'_, AppState>,
+    language: String,
+    preferred_gloss_language: String,
+    surface: String,
+    lemma: Option<String>,
+    phonetic: Option<String>,
+) -> Result<LookupWordResult> {
+    state
+        .dictionaries
+        .lookup_word(
+            &language,
+            &preferred_gloss_language,
+            &surface,
+            lemma.as_deref(),
+            phonetic.as_deref(),
+        )
+        .await
 }

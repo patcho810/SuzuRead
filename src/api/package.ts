@@ -5,15 +5,15 @@ import type { Chapter, Manifest } from "../types/srpkg";
 
 /** 一条书架记录 —— 与 db::packages::PackageRecord 对齐。 */
 export interface PackageRecord {
-  library_id: string;
-  manifest_package_id: string | null;
-  title: string;
-  authors: string[];
-  source_lang: string;
-  target_lang: string;
-  cover_blob_path: string | null;
-  added_at: string;
-  last_opened_at: string | null;
+  library_id: string; // 图书id
+  manifest_package_id: string | null; //包id
+  title: string; // 书标题
+  authors: string[]; // 书作者
+  source_lang: string; // 原语言
+  target_lang: string; // 翻译语言
+  cover_blob_path: string | null; // 封面路径
+  added_at: string; // 添加时间
+  last_opened_at: string | null; // 上次打开时间
 }
 
 /** 导入结果 —— 与 commands::package::ImportResult 对齐（serde camelCase）。 */

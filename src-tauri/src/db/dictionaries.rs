@@ -6,6 +6,7 @@ use crate::error::Result;
 #[derive(Debug, Clone, FromRow)]
 pub struct InstalledDictionary {
     pub dictionary_id: String,
+    pub resource_kind: String,
     pub language: String,
     pub engine: String,
     pub version: String,
@@ -19,6 +20,7 @@ pub struct InstalledDictionary {
 #[serde(rename_all = "camelCase")]
 pub struct InstalledDictionaryPublic {
     pub dictionary_id: String,
+    pub resource_kind: String,
     pub language: String,
     pub engine: String,
     pub version: String,
@@ -31,6 +33,7 @@ impl From<&InstalledDictionary> for InstalledDictionaryPublic {
     fn from(value: &InstalledDictionary) -> Self {
         Self {
             dictionary_id: value.dictionary_id.clone(),
+            resource_kind: value.resource_kind.clone(),
             language: value.language.clone(),
             engine: value.engine.clone(),
             version: value.version.clone(),
@@ -43,7 +46,7 @@ impl From<&InstalledDictionary> for InstalledDictionaryPublic {
 
 pub async fn list(pool: &SqlitePool) -> Result<Vec<InstalledDictionary>> {
     Ok(sqlx::query_as::<_, InstalledDictionary>(
-        "SELECT dictionary_id, language, engine, version, dir_path, sha256, size_bytes, installed_at \
+        "SELECT dictionary_id, resource_kind, language, engine, version, dir_path, sha256, size_bytes, installed_at \
          FROM installed_dictionaries ORDER BY language, dictionary_id",
     )
     .fetch_all(pool)
@@ -52,7 +55,7 @@ pub async fn list(pool: &SqlitePool) -> Result<Vec<InstalledDictionary>> {
 
 pub async fn find_by_id(pool: &SqlitePool, id: &str) -> Result<Option<InstalledDictionary>> {
     Ok(sqlx::query_as::<_, InstalledDictionary>(
-        "SELECT dictionary_id, language, engine, version, dir_path, sha256, size_bytes, installed_at \
+        "SELECT dictionary_id, resource_kind, language, engine, version, dir_path, sha256, size_bytes, installed_at \
          FROM installed_dictionaries WHERE dictionary_id = ?",
     )
     .bind(id)
@@ -60,15 +63,18 @@ pub async fn find_by_id(pool: &SqlitePool, id: &str) -> Result<Option<InstalledD
     .await?)
 }
 
-pub async fn find_by_language(
+pub async fn find_by_language_and_kind(
     pool: &SqlitePool,
     language: &str,
+    resource_kind: &str,
 ) -> Result<Option<InstalledDictionary>> {
     Ok(sqlx::query_as::<_, InstalledDictionary>(
-        "SELECT dictionary_id, language, engine, version, dir_path, sha256, size_bytes, installed_at \
-         FROM installed_dictionaries WHERE language = ? ORDER BY installed_at DESC LIMIT 1",
+        "SELECT dictionary_id, resource_kind, language, engine, version, dir_path, sha256, size_bytes, installed_at \
+         FROM installed_dictionaries WHERE language = ? AND resource_kind = ? \
+         ORDER BY installed_at DESC LIMIT 1",
     )
     .bind(language)
+    .bind(resource_kind)
     .fetch_optional(pool)
     .await?)
 }
@@ -76,14 +82,16 @@ pub async fn find_by_language(
 pub async fn upsert(pool: &SqlitePool, value: &InstalledDictionary) -> Result<()> {
     sqlx::query(
         "INSERT INTO installed_dictionaries \
-         (dictionary_id, language, engine, version, dir_path, sha256, size_bytes, installed_at) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now')) \
+         (dictionary_id, resource_kind, language, engine, version, dir_path, sha256, size_bytes, installed_at) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now')) \
          ON CONFLICT(dictionary_id) DO UPDATE SET \
-         language = excluded.language, engine = excluded.engine, version = excluded.version, \
+         resource_kind = excluded.resource_kind, language = excluded.language, \
+         engine = excluded.engine, version = excluded.version, \
          dir_path = excluded.dir_path, sha256 = excluded.sha256, size_bytes = excluded.size_bytes, \
          installed_at = datetime('now')",
     )
     .bind(&value.dictionary_id)
+    .bind(&value.resource_kind)
     .bind(&value.language)
     .bind(&value.engine)
     .bind(&value.version)

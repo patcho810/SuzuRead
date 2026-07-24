@@ -6,15 +6,20 @@
   "permissions": [
     "core:event:default",
     "core:path:default",
-    "core:window:default",
-    "core:window:allow-set-title",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-is-maximized",
+    "core:window:allow-close",
+    "core:window:allow-start-dragging",
     "core:webview:default",
     "core:resources:default",
     {
       "identifier": "opener:allow-open-url",
       "allow": [
         { "url": "https://github.com/*" },
-        { "url": "https://suzuread.app/*" }
+        { "url": "https://www.edrdg.org/*" },
+        { "url": "https://taku910.github.io/*" },
+        { "url": "https://fonts.google.com/*" }
       ]
     }
   ]

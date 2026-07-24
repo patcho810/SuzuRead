@@ -1,168 +1,72 @@
 <script setup lang="ts">
-// 阅读页顶栏：大返回键 + 书名 + 章节选择器（多章时）+ 三视图切换（原文/注音/双语）。
 import { computed } from "vue";
+import { ArrowDownToLine, ArrowLeft, ArrowUpToLine, Bot } from "@lucide/vue";
 import { NButton, NButtonGroup, NSelect, NTooltip } from "naive-ui";
 import { useRouter } from "vue-router";
+import { useReaderPanelsStore } from "../../../stores/readerPanels";
 import TypographySettings from "./TypographySettings.vue";
 import type { ChapterMeta } from "../../../types/srpkg";
 import type { ViewMode } from "../types";
 
-const props = defineProps<{
-  bookTitle: string;
-  viewMode: ViewMode;
-  /** 章节目录（来自 manifest.chapters）。 */
-  chapters: ChapterMeta[];
-  /** 当前章节文件（manifest.chapters[].file），与选择器双向绑定。 */
-  currentChapterFile: string;
-  /** 本章滚动进度百分比（0–100 整数）。 */
-  progressPercent: number;
-}>();
-
+const props = defineProps<{ bookTitle: string; viewMode: ViewMode; chapters: ChapterMeta[]; currentChapterFile: string; progressPercent: number }>();
 const emit = defineEmits<{
   (e: "update:viewMode", value: ViewMode): void;
   (e: "update:currentChapterFile", value: string): void;
   (e: "jump-top"): void;
   (e: "jump-bottom"): void;
 }>();
-
 const router = useRouter();
-
-// 选择器选项：value=章节文件（切章的键），label=标题。单章时不展示选择器。
-const chapterOptions = computed(() =>
-  props.chapters.map((ch) => ({ label: ch.title, value: ch.file })),
-);
+const panels = useReaderPanelsStore();
+const chapterOptions = computed(() => props.chapters.map((chapter) => ({ label: chapter.title, value: chapter.file })));
 </script>
 
 <template>
   <header class="reader-topbar">
     <div class="reader-title">
       <NTooltip trigger="hover">
-        <template #trigger>
-          <NButton quaternary class="back-button" @click="router.push({ name: 'library' })">
-            ←
-          </NButton>
-        </template>
+        <template #trigger><NButton quaternary circle aria-label="返回书架" @click="router.push({ name: 'library' })"><template #icon><ArrowLeft :size="18" /></template></NButton></template>
         返回书架
       </NTooltip>
-      <strong class="reader-title__book">{{ bookTitle }}</strong>
-      <NSelect
-        v-if="chapterOptions.length > 1"
-        class="chapter-select"
-        size="small"
-        :options="chapterOptions"
-        :value="currentChapterFile"
-        @update:value="emit('update:currentChapterFile', $event)"
-      />
+      <strong>{{ bookTitle }}</strong>
+      <NSelect v-if="chapterOptions.length > 1" class="chapter-select" size="small" :options="chapterOptions" :value="currentChapterFile" @update:value="emit('update:currentChapterFile', $event)" />
     </div>
 
     <div class="reader-actions">
-      <span class="reader-progress" :title="`本章进度 ${progressPercent}%`">{{ progressPercent }}%</span>
-      <NButtonGroup>
-        <NTooltip trigger="hover">
-          <template #trigger>
-            <NButton @click="emit('jump-top')">⤒</NButton>
-          </template>
-          回到章首
-        </NTooltip>
-        <NTooltip trigger="hover">
-          <template #trigger>
-            <NButton @click="emit('jump-bottom')">⤓</NButton>
-          </template>
-          跳到章尾
-        </NTooltip>
+      <div class="progress-block" :title="`本章进度 ${progressPercent}%`">
+        <span>阅读进度</span><strong>{{ progressPercent }}%</strong>
+        <div><i :style="{ width: `${progressPercent}%` }" /></div>
+      </div>
+      <NButtonGroup size="small">
+        <NTooltip><template #trigger><NButton quaternary aria-label="回到章首" @click="emit('jump-top')"><template #icon><ArrowUpToLine :size="16" /></template></NButton></template>回到章首</NTooltip>
+        <NTooltip><template #trigger><NButton quaternary aria-label="跳到章尾" @click="emit('jump-bottom')"><template #icon><ArrowDownToLine :size="16" /></template></NButton></template>跳到章尾</NTooltip>
       </NButtonGroup>
-      <NButtonGroup>
-        <NButton
-          :type="viewMode === 'original' ? 'primary' : 'default'"
-          @click="emit('update:viewMode', 'original')"
-        >
-          原文
-        </NButton>
-        <NButton
-          :type="viewMode === 'ruby' ? 'primary' : 'default'"
-          @click="emit('update:viewMode', 'ruby')"
-        >
-          注音
-        </NButton>
-        <NButton
-          :type="viewMode === 'bilingual' ? 'primary' : 'default'"
-          @click="emit('update:viewMode', 'bilingual')"
-        >
-          双语
-        </NButton>
+      <NButtonGroup size="small" class="mode-switch">
+        <NButton :type="viewMode === 'original' ? 'primary' : 'default'" @click="emit('update:viewMode', 'original')">原文</NButton>
+        <NButton :type="viewMode === 'ruby' ? 'primary' : 'default'" @click="emit('update:viewMode', 'ruby')">注音</NButton>
+        <NButton :type="viewMode === 'bilingual' ? 'primary' : 'default'" @click="emit('update:viewMode', 'bilingual')">双语</NButton>
       </NButtonGroup>
+      <NTooltip><template #trigger><NButton quaternary circle :type="panels.prefs.aiOpen ? 'primary' : 'default'" aria-label="切换 AI 句子分析" @click="panels.prefs.aiOpen = !panels.prefs.aiOpen"><template #icon><Bot :size="17" /></template></NButton></template>AI 句子分析</NTooltip>
       <TypographySettings />
     </div>
   </header>
 </template>
 
 <style scoped>
-.reader-topbar {
-  height: 78px;
-  border-bottom: 1px solid var(--r-border, #30332f);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 18px;
-  padding: 0 20px;
-  background: var(--r-bar-bg, #171918);
+.reader-topbar { height: 64px; display: flex; align-items: center; justify-content: space-between; gap: 16px; border-bottom: 1px solid var(--r-border); padding: 0 14px; background: var(--r-bar-bg); }
+.reader-title, .reader-actions { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.reader-title > strong { max-width: 280px; overflow: hidden; color: var(--r-text-strong); font-size: 15px; text-overflow: ellipsis; white-space: nowrap; }
+.chapter-select { width: 176px; }
+.reader-actions { flex-shrink: 0; }
+.progress-block { width: 130px; display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; color: var(--r-text-faint); font: 9px var(--font-label); }
+.progress-block strong { color: var(--r-text); font-size: 10px; font-variant-numeric: tabular-nums; }
+.progress-block div { grid-column: 1 / -1; height: 3px; overflow: hidden; border-radius: 3px; background: var(--r-border); }
+.progress-block i { display: block; height: 100%; border-radius: inherit; background: var(--r-accent); transition: width 160ms ease; }
+@media (max-width: 1050px) {
+  .progress-block { display: none; }
+  .reader-title > strong { max-width: 180px; }
 }
-
-.reader-title,
-.reader-actions {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-width: 0;
-}
-
-.back-button {
-  width: 44px;
-  height: 44px;
-  color: var(--r-text-strong, #f1efe7);
-  font-size: 24px;
-  line-height: 1;
-}
-
-.chapter-select {
-  width: 200px;
-  flex: none;
-}
-
-.reader-title__book {
-  max-width: 420px;
-  overflow: hidden;
-  font-size: 18px;
-  line-height: 1.25;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.icon-button {
-  color: var(--r-text-strong, #f1efe7);
-}
-
-/* 本章进度读数：等宽数字避免百分比跳动时抖动。 */
-.reader-progress {
-  color: var(--r-text-faint, #9f9d96);
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-@media (max-width: 680px) {
-  .reader-topbar {
-    height: auto;
-    min-height: 78px;
-    align-items: stretch;
-    flex-direction: column;
-    padding: 12px;
-  }
-
-  .reader-title,
-  .reader-actions {
-    width: 100%;
-    justify-content: space-between;
-  }
+@media (max-width: 820px) {
+  .chapter-select { width: 145px; }
+  .mode-switch :deep(.n-button) { padding: 0 8px; }
 }
 </style>

@@ -1,8 +1,9 @@
 //! Tauri 命令层 —— 前端唯一的后端入口。
 //!
-//! W2: 健康检查 + 包导入 / 列表 / 打开 / 读章 / 删除。
-//! ai / history 命令在后续周次接入。
+//! 健康检查、AI 设置、包 / 工程 / 进度与词典操作均从这里注册。
+//! history 命令在后续周次接入。
 
+pub mod ai;
 pub mod dictionary;
 pub mod package;
 pub mod progress;

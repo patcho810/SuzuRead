@@ -38,6 +38,15 @@ const conversation = useReaderConversation();
 
 // 右列是否有内容（AI 或历史任一开）——决定主 grid 是否留出右栏。
 const showRight = computed(() => showAi.value || showHistory.value);
+const sentenceTotal = computed(() =>
+  session.chapter?.blocks.reduce((total, block) => total + block.sentences.length, 0) ?? 0,
+);
+const translatedTotal = computed(() =>
+  session.chapter?.blocks.reduce(
+    (total, block) => total + block.sentences.filter((sentence) => sentence.translation?.text.trim()).length,
+    0,
+  ) ?? 0,
+);
 
 async function open() {
   try {
@@ -248,6 +257,14 @@ const bodyEl = ref<HTMLElement | null>(null);
       </aside>
     </div>
 
+    <div class="editor-statusbar">
+      <span>{{ translatedTotal }} / {{ sentenceTotal }} 句已翻译</span>
+      <span>{{ session.saving ? "正在保存" : session.dirty ? "有未保存更改" : "所有更改已保存" }}</span>
+      <button type="button" @click="panelOpen = !panelOpen">
+        {{ session.issues.length ? `${session.issues.length} 个校验提示` : "校验通过" }}
+      </button>
+    </div>
+
     <ValidationPanel
       v-model:open="panelOpen"
       :issues="session.issues"
@@ -261,18 +278,33 @@ const bodyEl = ref<HTMLElement | null>(null);
 .translate-shell {
   display: flex;
   flex-direction: column;
-  height: 100vh;
+  height: 100%;
   background: var(--r-bg, #151716);
   color: var(--r-text, #f3f1ea);
 }
 /* 主区：单列正文，两侧面板按开关插入列。整页只剩「顶栏下」「底栏上」两条横线，
    加上开启的侧栏各一条纵向细线（近色阶分区，对齐阅读页做法）。 */
 .translate-body {
+  position: relative;
   flex: 1;
   display: grid;
   grid-template-columns: 1fr;
   min-height: 0;
 }
+.editor-statusbar {
+  min-height: 28px;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  border-top: 1px solid var(--r-border);
+  padding: 0 14px;
+  color: var(--r-text-faint);
+  background: var(--r-bar-bg);
+  font: 9px var(--font-label);
+}
+.editor-statusbar span:nth-child(2) { margin-left: auto; }
+.editor-statusbar button { border: 0; padding: 0; color: var(--r-text-faint); background: transparent; cursor: pointer; }
+.editor-statusbar button:hover { color: var(--r-accent); }
 .translate-body.has-glossary {
   grid-template-columns: 280px 1fr;
 }
@@ -326,5 +358,17 @@ const bodyEl = ref<HTMLElement | null>(null);
   100% {
     box-shadow: 0 0 0 2px transparent;
   }
+}
+
+@media (max-width: 1180px) {
+  .translate-body,
+  .translate-body.has-glossary,
+  .translate-body.has-right,
+  .translate-body.has-glossary.has-right { display: block; }
+  .ts-main { width: 100%; height: 100%; }
+  .ts-glossary,
+  .ts-right { position: absolute; z-index: 5; top: 0; bottom: 0; box-shadow: var(--shadow-md); }
+  .ts-glossary { left: 0; width: min(300px, 44vw); background: var(--r-panel-bg); }
+  .ts-right { right: 0; width: min(340px, 46vw); }
 }
 </style>

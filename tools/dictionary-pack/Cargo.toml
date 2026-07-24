@@ -7,6 +7,7 @@ publish = false
 
 [dependencies]
 anyhow = { workspace = true }
+srpkg-lang = { workspace = true, features = ["ja"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }

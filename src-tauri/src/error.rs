@@ -21,6 +21,12 @@ pub enum AppError {
     #[error("network error: {0}")]
     Http(#[from] reqwest::Error),
 
+    #[error("credential store error: {0}")]
+    Keyring(#[from] keyring::Error),
+
+    #[error("json error: {0}")]
+    Json(#[from] serde_json::Error),
+
     #[error("archive error: {0}")]
     Zip(#[from] zip::result::ZipError),
 
