@@ -1,7 +1,9 @@
 <script setup lang="ts">
 /**
  * 应用顶部无边框标题栏组件 (App Titlebar)
- * 包含品牌标志、菜单下拉选项、窗口拖拽区及原生窗口控制按钮 (最小化/最大化/关闭)
+ * 设计考量：
+ * 1. Tauri 2 开启了无边框窗口模式 (`decorations: false`)，需在 Web 端完全模拟原生系统的拖拽手势、标题栏菜单与窗口控制。
+ * 2. 支持在普通浏览器纯前端开发模式下平滑降级（提供 Stub 存根，避免报错导致 UI 卡死）。
  */
 import { onBeforeUnmount, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
@@ -21,6 +23,12 @@ const appCommandsStore = useAppCommandsStore();
 const openMenu = ref<MenuName | null>(null);
 const isMaximized = ref(false);
 
+/**
+ * 环境降级与窗口控制适配
+ * 为什么这样实现：
+ * 在网页调试预览模式（如 Vite 开发服务独立打开）时，window 上没有 Tauri 注入的全局变量；
+ * 采用空实现的存根对象做 Fallback，确保纯 Web 预览时页面逻辑不崩溃。
+ */
 const tauriWindow = "__TAURI_INTERNALS__" in window ? getCurrentWindow() : null;
 const windowControls = createWindowControls(
   tauriWindow ?? {
@@ -41,6 +49,12 @@ function closeMenu() {
   openMenu.value = null;
 }
 
+/**
+ * 为什么这样实现：
+ * 标题栏属于外壳组件，不应侵入图书导入的文件选择与解析逻辑。
+ * 通过 Pinia 的 `appCommandsStore` 广播 "import-books" 全局指令并切至书架页，
+ * 让具体的导入 Dialog 弹窗与异常捕获留在 `LibraryView` 内，保持模块解耦。
+ */
 async function handleImportBooks() {
   closeMenu();
   appCommandsStore.issue("import-books");
@@ -59,6 +73,9 @@ function handleToggleTheme() {
   closeMenu();
 }
 
+/**
+ * 状态同步：获取原生窗口是否处于全屏最大化状态，控制 UI 上 Square/Maximize2 图标的切换
+ */
 async function refreshMaximizedState() {
   try {
     isMaximized.value = await windowControls.isMaximized();
@@ -71,7 +88,7 @@ async function handleMinimize() {
   try {
     await windowControls.minimize();
   } catch {
-    /* 浏览器预览降级处理 */
+    /* 网页预览环境降级处理：忽略原生调用错误 */
   }
 }
 
@@ -79,7 +96,7 @@ async function handleToggleMaximize() {
   try {
     isMaximized.value = await windowControls.toggleMaximize();
   } catch {
-    /* 浏览器预览降级处理 */
+    /* 网页预览环境降级处理：忽略原生调用错误 */
   }
 }
 
@@ -87,22 +104,35 @@ async function handleCloseWindow() {
   try {
     await windowControls.close();
   } catch {
-    /* 浏览器预览降级处理 */
+    /* 网页预览环境降级处理：忽略原生调用错误 */
   }
 }
 
+/**
+ * 为什么这样实现：
+ * 桌面应用菜单需贴合原生 OS 体验——当用户点击菜单弹窗外部区域时，必须自动收起菜单。
+ */
 function onDocumentPointerDown(event: PointerEvent) {
   if (!(event.target as Element).closest(".app-menu")) {
     closeMenu();
   }
 }
 
+/**
+ * 为什么这样实现：
+ * 允许用户通过标准的 Esc 快捷键随时取消展开的菜单。
+ */
 function onDocumentKeyDown(event: KeyboardEvent) {
   if (event.key === "Escape") {
     closeMenu();
   }
 }
 
+/**
+ * 为什么这样实现：
+ * 双击标题栏空白拖拽区域应当触发窗口“最大化/还原”切换；
+ * 但需通过 `closest('button')` 过滤按键点击，避免用户快速连续点击菜单或系统按钮时误触发窗口尺寸改变。
+ */
 function onDragDoubleClick(event: MouseEvent) {
   if ((event.target as Element).closest("button")) return;
   void handleToggleMaximize();
@@ -114,11 +144,15 @@ onMounted(async () => {
   await refreshMaximizedState();
 
   try {
+    /**
+     * 监听 Tauri 窗口尺寸调整事件 (Resized)：
+     * 当用户通过 Win+Up 快捷键或系统任务栏拖拽放大窗口时，自动更新标题栏图标状态。
+     */
     if (tauriWindow) {
       unlistenResize = await tauriWindow.onResized(refreshMaximizedState);
     }
   } catch {
-    /* 浏览器预览降级处理 */
+    /* 网页预览环境降级处理 */
   }
 });
 

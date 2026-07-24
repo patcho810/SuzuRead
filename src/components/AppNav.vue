@@ -1,36 +1,26 @@
 <script setup lang="ts">
 /**
  * 左侧全局导航栏组件 (App Nav Rail)
+ * 专注呈现导航 Rails 界面布局与交互呈现
  */
-import { computed, type Component } from "vue";
-import { useRoute, useRouter } from "vue-router";
-import { BookOpen, Languages, Library, Settings } from "@lucide/vue";
-import { resolveActiveNav } from "../ui/appShell";
+import { useAppNavigation } from "../composables/useAppNavigation";
 
-interface NavItem {
-  /** 路由名称及高亮 key */
-  key: string;
-  /** 辅助提示与展示文本 */
-  label: string;
-  /** Lucide 图标组件 */
-  icon: Component;
-}
-
-const route = useRoute();
-const router = useRouter();
-
-const activeNavKey = computed(() => resolveActiveNav(route.name));
-
-const primaryNavItems: NavItem[] = [
-  { key: "library", label: "书架", icon: Library },
-  { key: "reader", label: "阅读", icon: BookOpen },
-  { key: "projects", label: "翻译工程", icon: Languages },
-];
+const {
+  primaryNavItems,
+  settingsNavItem,
+  activeNavKey,
+  navigateTo,
+} = useAppNavigation();
 </script>
 
-<template>
+<template>``
+  <!-- 布局容器 (Layout Container)  -->
   <nav class="app-nav" aria-label="主导航">
+
+    <!-- 主导航项区域 (Primary Navigation Items)  -->
     <div class="nav-items">
+
+      <!-- 主导航项循环渲染 -->
       <button
         v-for="item in primaryNavItems"
         :key="item.key"
@@ -39,24 +29,26 @@ const primaryNavItems: NavItem[] = [
         :aria-label="item.label"
         :aria-current="activeNavKey === item.key ? 'page' : undefined"
         :class="{ active: activeNavKey === item.key }"
-        @click="router.push({ name: item.key })"
+        @click="navigateTo(item.key)"
       >
         <component :is="item.icon" :size="24" :stroke-width="1.8" />
         <span>{{ item.label }}</span>
       </button>
+
     </div>
 
+    <!-- 底部设置项按钮 (Bottom Settings Button)  -->
     <button
       class="nav-settings"
       type="button"
-      title="设置"
-      aria-label="设置"
-      :aria-current="activeNavKey === 'settings' ? 'page' : undefined"
-      :class="{ active: activeNavKey === 'settings' }"
-      @click="router.push({ name: 'settings' })"
+      :title="settingsNavItem.label"
+      :aria-label="settingsNavItem.label"
+      :aria-current="activeNavKey === settingsNavItem.key ? 'page' : undefined"
+      :class="{ active: activeNavKey === settingsNavItem.key }"
+      @click="navigateTo(settingsNavItem.key)"
     >
-      <Settings :size="24" :stroke-width="1.8" />
-      <span>设置</span>
+      <component :is="settingsNavItem.icon" :size="24" :stroke-width="1.8" />
+      <span>{{ settingsNavItem.label }}</span>
     </button>
   </nav>
 </template>
