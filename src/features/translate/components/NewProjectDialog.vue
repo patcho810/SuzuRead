@@ -71,12 +71,7 @@ async function onCreate() {
           <NInput v-model:value="title" placeholder="留空则用 txt 文件名" />
         </NFormItem>
         <NFormItem label="作者">
-          <NDynamicInput
-            v-model:value="authors"
-            :min="0"
-            placeholder="作者名"
-            #="{ index }"
-          >
+          <NDynamicInput v-model:value="authors" :min="0" placeholder="作者名" #="{ index }">
             <NInput v-model:value="authors[index]" placeholder="作者名" />
           </NDynamicInput>
         </NFormItem>
@@ -90,9 +85,7 @@ async function onCreate() {
       <template #footer>
         <NSpace justify="end">
           <NButton @click="show = false">取消</NButton>
-          <NButton type="primary" :loading="creating" @click="onCreate">
-            选择 txt 并创建
-          </NButton>
+          <NButton type="primary" :loading="creating" @click="onCreate"> 选择 txt 并创建 </NButton>
         </NSpace>
       </template>
     </NCard>

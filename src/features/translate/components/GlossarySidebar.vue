@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // 左侧术语栏：本书编辑期的常用参考（原文 → 译名 + 备注）。
-// 数据经 translateSession store（editor.glossary sidecar），增/删/改都置 dirty 走现有 debounce 落盘。
+// 数据经页面会话写入 editor.glossary sidecar，增/删/改都会置 dirty 并走防抖落盘。
 // 风格对齐阅读页侧栏：近色阶底 + 单条 border-right + 无卡片描边。
 import { computed, ref } from "vue";
 import { NButton, NInput, NEmpty, NScrollbar } from "naive-ui";
@@ -53,11 +53,7 @@ const filtered = computed(() => {
         :description="entries.length === 0 ? '还没有术语，点「新增」添加' : '没有匹配的术语'"
         class="gl-empty"
       />
-      <div
-        v-for="entry in filtered"
-        :key="entry.id"
-        class="gl-item"
-      >
+      <div v-for="entry in filtered" :key="entry.id" class="gl-item">
         <div class="gl-item__row">
           <NInput
             size="small"

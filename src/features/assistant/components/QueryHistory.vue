@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 查询历史列表：点词/句后追加的记录。目前是内存态（切章即清），
 // 落库同步到词库/历史表留后续接入（W4/W5）。
-import type { QueryItem } from "../composables/useReaderConversation";
+import type { QueryItem } from "../composables/useAssistantConversation";
 
 defineProps<{
   items: QueryItem[];

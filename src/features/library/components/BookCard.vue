@@ -3,7 +3,10 @@ import { MoreHorizontal } from "@lucide/vue";
 import { NPopconfirm } from "naive-ui";
 import type { PackageRecord } from "../../../api/package";
 
-withDefaults(defineProps<{ pkg: PackageRecord; index?: number; compact?: boolean }>(), { index: 0, compact: false });
+withDefaults(defineProps<{ pkg: PackageRecord; index?: number; compact?: boolean }>(), {
+  index: 0,
+  compact: false,
+});
 const emit = defineEmits<{ (e: "click"): void; (e: "delete"): void }>();
 </script>
 
@@ -34,7 +37,10 @@ const emit = defineEmits<{ (e: "click"): void; (e: "delete"): void }>();
 </template>
 
 <style scoped>
-.book-card { min-width: 0; cursor: pointer; }
+.book-card {
+  min-width: 0;
+  cursor: pointer;
+}
 .book-cover {
   position: relative;
   aspect-ratio: 0.7;
@@ -48,27 +54,140 @@ const emit = defineEmits<{ (e: "click"): void; (e: "delete"): void }>();
   color: #473a31;
   background: #e8ded0;
   box-shadow: var(--shadow-sm);
-  transition: transform 160ms ease, box-shadow 160ms ease;
+  transition:
+    transform 160ms ease,
+    box-shadow 160ms ease;
 }
-.book-card:hover .book-cover { transform: translateY(-3px); box-shadow: var(--shadow-md); }
-.book-cover--1 { color: #efe5d7; background: #5d4a3d; }
-.book-cover--2 { color: #49362a; background: #d9c7ae; }
-.book-cover--3 { color: #e9e2d9; background: #75685a; }
-.book-cover::after { content: ""; position: absolute; inset: 8px; border: 1px solid currentColor; border-radius: 7px; opacity: 0.18; }
-.book-cover__language { position: absolute; top: 17px; left: 17px; font: 9px var(--font-label); letter-spacing: 0.16em; }
-.book-cover strong { position: relative; z-index: 1; font-family: var(--font-reader); font-size: 18px; line-height: 1.25; overflow-wrap: anywhere; }
-.book-cover__author { position: relative; z-index: 1; margin-top: 10px; font-size: 10px; line-height: 1.4; }
-.book-cover__rule { position: absolute; right: 15px; top: 14%; bottom: 14%; width: 3px; border-left: 1px solid currentColor; border-right: 1px solid currentColor; opacity: 0.22; }
-.book-meta { padding-top: 12px; }
-.book-title-line { display: flex; align-items: flex-start; gap: 4px; }
-.book-meta h2 { min-width: 0; flex: 1; margin: 0; overflow: hidden; color: var(--text); font-size: 13px; font-weight: 700; line-height: 1.4; text-overflow: ellipsis; white-space: nowrap; }
-.book-meta p { margin: 4px 0 0; overflow: hidden; color: var(--text-muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
-.book-meta small { display: block; margin-top: 5px; color: var(--text-faint); font: 9px var(--font-label); }
-.book-menu { width: 24px; height: 22px; display: grid; place-items: center; border: 0; border-radius: 5px; color: var(--text-faint); background: transparent; cursor: pointer; opacity: 0; }
-.book-card:hover .book-menu, .book-menu:focus-visible { opacity: 1; }
-.book-menu:hover { color: var(--text); background: var(--surface-muted); }
-.book-card--compact { display: grid; grid-template-columns: 48px minmax(0, 1fr); align-items: center; gap: 14px; min-height: 66px; border-bottom: 1px solid var(--border); }
-.book-card--compact .book-cover { width: 40px; height: 52px; border-radius: 5px; padding: 5px; }
-.book-card--compact .book-cover strong, .book-card--compact .book-cover__author, .book-card--compact .book-cover__language { display: none; }
-.book-card--compact .book-meta { padding: 0; }
+.book-card:hover .book-cover {
+  transform: translateY(-3px);
+  box-shadow: var(--shadow-md);
+}
+.book-cover--1 {
+  color: #efe5d7;
+  background: #5d4a3d;
+}
+.book-cover--2 {
+  color: #49362a;
+  background: #d9c7ae;
+}
+.book-cover--3 {
+  color: #e9e2d9;
+  background: #75685a;
+}
+.book-cover::after {
+  content: "";
+  position: absolute;
+  inset: 8px;
+  border: 1px solid currentColor;
+  border-radius: 7px;
+  opacity: 0.18;
+}
+.book-cover__language {
+  position: absolute;
+  top: 17px;
+  left: 17px;
+  font: 9px var(--font-label);
+  letter-spacing: 0.16em;
+}
+.book-cover strong {
+  position: relative;
+  z-index: 1;
+  font-family: var(--font-reader);
+  font-size: 18px;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.book-cover__author {
+  position: relative;
+  z-index: 1;
+  margin-top: 10px;
+  font-size: 10px;
+  line-height: 1.4;
+}
+.book-cover__rule {
+  position: absolute;
+  right: 15px;
+  top: 14%;
+  bottom: 14%;
+  width: 3px;
+  border-left: 1px solid currentColor;
+  border-right: 1px solid currentColor;
+  opacity: 0.22;
+}
+.book-meta {
+  padding-top: 12px;
+}
+.book-title-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+}
+.book-meta h2 {
+  min-width: 0;
+  flex: 1;
+  margin: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.book-meta p {
+  margin: 4px 0 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.book-meta small {
+  display: block;
+  margin-top: 5px;
+  color: var(--text-faint);
+  font: 9px var(--font-label);
+}
+.book-menu {
+  width: 24px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 5px;
+  color: var(--text-faint);
+  background: transparent;
+  cursor: pointer;
+  opacity: 0;
+}
+.book-card:hover .book-menu,
+.book-menu:focus-visible {
+  opacity: 1;
+}
+.book-menu:hover {
+  color: var(--text);
+  background: var(--surface-muted);
+}
+.book-card--compact {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr);
+  align-items: center;
+  gap: 14px;
+  min-height: 66px;
+  border-bottom: 1px solid var(--border);
+}
+.book-card--compact .book-cover {
+  width: 40px;
+  height: 52px;
+  border-radius: 5px;
+  padding: 5px;
+}
+.book-card--compact .book-cover strong,
+.book-card--compact .book-cover__author,
+.book-card--compact .book-cover__language {
+  display: none;
+}
+.book-card--compact .book-meta {
+  padding: 0;
+}
 </style>

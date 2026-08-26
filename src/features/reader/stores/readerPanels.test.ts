@@ -5,12 +5,24 @@ import { useReaderPanelsStore } from "./readerPanels";
 
 class MemoryStorage implements Storage {
   private values = new Map<string, string>();
-  get length() { return this.values.size; }
-  clear() { this.values.clear(); }
-  getItem(key: string) { return this.values.get(key) ?? null; }
-  key(index: number) { return [...this.values.keys()][index] ?? null; }
-  removeItem(key: string) { this.values.delete(key); }
-  setItem(key: string, value: string) { this.values.set(key, value); }
+  get length() {
+    return this.values.size;
+  }
+  clear() {
+    this.values.clear();
+  }
+  getItem(key: string) {
+    return this.values.get(key) ?? null;
+  }
+  key(index: number) {
+    return [...this.values.keys()][index] ?? null;
+  }
+  removeItem(key: string) {
+    this.values.delete(key);
+  }
+  setItem(key: string, value: string) {
+    this.values.set(key, value);
+  }
 }
 
 describe("reader panel preferences", () => {
@@ -22,25 +34,20 @@ describe("reader panel preferences", () => {
     setActivePinia(createPinia());
   });
 
-  it("clamps the split ratio and persists panel switches", async () => {
+  it("clamps the panel width and persists the panel preferences", async () => {
     const store = useReaderPanelsStore();
-    store.setRatio(90);
     store.setAiWidth(900);
-    store.prefs.dictionaryOpen = false;
     await nextTick();
-    expect(store.prefs.aiRatio).toBe(75);
+    expect(store.prefs.aiWidth).toBe(520);
     expect(JSON.parse(localStorage.getItem("suzuread.reader.panels") ?? "{}")).toMatchObject({
-      dictionaryOpen: false,
-      aiRatio: 75,
       aiWidth: 520,
     });
   });
 
-  it("opens the dictionary without changing the AI preference", () => {
+  it("keeps the AI open preference independent from its width", () => {
     const store = useReaderPanelsStore();
     store.prefs.aiOpen = false;
-    store.prefs.dictionaryOpen = false;
-    store.openDictionary();
-    expect(store.prefs).toMatchObject({ aiOpen: false, dictionaryOpen: true });
+    store.setAiWidth(300);
+    expect(store.prefs).toMatchObject({ aiOpen: false, aiWidth: 300 });
   });
 });

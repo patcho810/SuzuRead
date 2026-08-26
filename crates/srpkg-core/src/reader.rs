@@ -58,9 +58,12 @@ impl SafeZipReader {
         }
 
         // 先读 manifest 决定是否继续。
-        let manifest_bytes =
-            read_entry_capped(&mut archive, MANIFEST_PATH, limits.max_manifest_uncompressed)?
-                .ok_or_else(|| Error::MissingEntry(MANIFEST_PATH.to_string()))?;
+        let manifest_bytes = read_entry_capped(
+            &mut archive,
+            MANIFEST_PATH,
+            limits.max_manifest_uncompressed,
+        )?
+        .ok_or_else(|| Error::MissingEntry(MANIFEST_PATH.to_string()))?;
         let manifest: Manifest = serde_json::from_slice(&manifest_bytes)?;
 
         Ok(Self {

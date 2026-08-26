@@ -1,6 +1,6 @@
 import { computed } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { PRIMARY_NAV_ITEMS, SETTINGS_NAV_ITEM } from "../config/navigation";
+import { ABOUT_NAV_ITEM, PRIMARY_NAV_ITEMS, SETTINGS_NAV_ITEM } from "../config/navigation";
 
 /**
  * 全局导航控制 Composable (App Navigation Controller)
@@ -28,14 +28,15 @@ export function useAppNavigation() {
    * 为什么这样实现 (防重跳转)：
    * 当用户已处于当前页面时，拦截重复点击导航，避免 Vue Router 抛出 NavigationDuplicated 或污染历史栈。
    */
-  async function navigateTo(targetName: string) {
-    if (route.name === targetName) return;
-    await router.push({ name: targetName });
+  async function navigateTo(targetName: string, query?: Record<string, string>) {
+    if (route.name === targetName && !query) return;
+    await router.push({ name: targetName, query });
   }
 
   return {
     primaryNavItems: PRIMARY_NAV_ITEMS,
     settingsNavItem: SETTINGS_NAV_ITEM,
+    aboutNavItem: ABOUT_NAV_ITEM,
     activeNavKey,
     navigateTo,
   };

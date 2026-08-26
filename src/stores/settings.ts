@@ -7,7 +7,7 @@ export type ThemeMode = "light" | "dark";
 
 const STORAGE_KEY = "suzuread.settings.theme";
 
-/// 读入已存主题；无数据 / 脏值时默认深色（阅读界面原本就是深色基调）。
+/** 读入已存主题；无数据或脏值时默认深色。 */
 function loadTheme(): ThemeMode {
   const raw = localStorage.getItem(STORAGE_KEY);
   return raw === "light" || raw === "dark" ? raw : "dark";

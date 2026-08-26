@@ -1,0 +1,6 @@
+dist
+node_modules
+target
+test-results
+artifacts
+*.log

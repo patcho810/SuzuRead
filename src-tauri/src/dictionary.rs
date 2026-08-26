@@ -1,7 +1,5 @@
 use std::{
-    collections::{HashMap, HashSet},
-    fs::File,
-    io::{Read, Write},
+    collections::HashMap,
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -10,14 +8,23 @@ use std::{
 };
 
 use futures_util::StreamExt;
-use reqwest::{Client, Url};
-use serde::{Deserialize, Serialize};
+use reqwest::Client;
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
 use tauri::{AppHandle, Emitter};
 use tokio::{io::AsyncWriteExt, sync::Mutex};
 use uuid::Uuid;
-use zip::ZipArchive;
+
+mod archive;
+mod catalog;
+
+use archive::extract_dictionary_archive;
+use catalog::{
+    validate_catalog, validate_entry, validate_remote_url, DictionaryCatalog, CATALOG_SCHEMA,
+    MAX_ARCHIVE_BYTES, MAX_EXTRACTED_BYTES,
+};
+pub use catalog::{DictionaryCatalogEntry, ResourceKind};
 
 use crate::{
     db::dictionaries::{self, InstalledDictionary, InstalledDictionaryPublic},
@@ -25,67 +32,11 @@ use crate::{
     lexicon::{DictionaryLookupEntry, JmdictLexicon},
 };
 
-const CATALOG_SCHEMA: u32 = 1;
 const DEFAULT_CATALOG_URL: &str =
     "https://github.com/patcho810/SuzuRead/releases/download/dictionary-catalog-v1/catalog.json";
 const PROGRESS_EVENT: &str = "dictionary-install-progress";
-const MAX_ARCHIVE_BYTES: u64 = 256 * 1024 * 1024;
-const MAX_EXTRACTED_BYTES: u64 = 512 * 1024 * 1024;
-const TOKENIZER_REQUIRED_FILES: [&str; 8] = [
-    "char_def.bin",
-    "dict.da",
-    "dict.vals",
-    "dict.words",
-    "dict.wordsidx",
-    "matrix.mtx",
-    "unk.bin",
-    "LICENSE.txt",
-];
-const LEXICON_REQUIRED_FILES: [&str; 3] = ["jmdict.sqlite3", "LICENSE.txt", "SOURCE.json"];
 const MAX_BATCH_TEXTS: usize = 256;
 const MAX_BATCH_UTF8_BYTES: usize = 1024 * 1024;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum ResourceKind {
-    #[default]
-    Tokenizer,
-    Lexicon,
-}
-
-impl ResourceKind {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Tokenizer => "tokenizer",
-            Self::Lexicon => "lexicon",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DictionaryCatalog {
-    pub schema_version: u32,
-    pub resources: Vec<DictionaryCatalogEntry>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DictionaryCatalogEntry {
-    pub id: String,
-    #[serde(default)]
-    pub kind: ResourceKind,
-    pub language: String,
-    pub display_name: String,
-    pub engine: String,
-    pub version: String,
-    pub archive_url: String,
-    pub archive_sha256: String,
-    pub archive_bytes: u64,
-    pub installed_bytes: u64,
-    pub license_name: String,
-    pub license_url: String,
-}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -286,23 +237,7 @@ impl DictionaryManager {
         else {
             return Ok(TokenizeTextResult::MissingDictionary { language: primary });
         };
-        let cache_key = format!("{}:{}", installed.dictionary_id, installed.version);
-        let tokenizer = {
-            let mut cache = self.tokenizers.lock().await;
-            if let Some((key, tokenizer)) = cache.get(&primary) {
-                if key == &cache_key {
-                    tokenizer.clone()
-                } else {
-                    let tokenizer = load_installed_tokenizer(&installed)?;
-                    cache.insert(primary.clone(), (cache_key, tokenizer.clone()));
-                    tokenizer
-                }
-            } else {
-                let tokenizer = load_installed_tokenizer(&installed)?;
-                cache.insert(primary.clone(), (cache_key, tokenizer.clone()));
-                tokenizer
-            }
-        };
+        let tokenizer = self.cached_tokenizer(&primary, &installed).await?;
         let tokens = tokenizer
             .tokenize(text)
             .map_err(|error| AppError::Other(error.to_string()))?;
@@ -688,144 +623,6 @@ fn load_installed_tokenizer(installed: &InstalledDictionary) -> Result<SharedTok
         .ok_or_else(|| AppError::Other(format!("unsupported language `{}`", installed.language)))
 }
 
-fn validate_catalog(catalog: &DictionaryCatalog) -> Result<()> {
-    if catalog.schema_version != CATALOG_SCHEMA {
-        return Err(AppError::Other(format!(
-            "unsupported dictionary catalog schema {}",
-            catalog.schema_version
-        )));
-    }
-    let mut ids = HashSet::new();
-    let mut language_kinds = HashSet::new();
-    for entry in &catalog.resources {
-        validate_entry(entry)?;
-        if !ids.insert(entry.id.as_str()) {
-            return Err(AppError::Other(format!(
-                "duplicate dictionary id `{}`",
-                entry.id
-            )));
-        }
-        if !language_kinds.insert((entry.language.as_str(), entry.kind)) {
-            return Err(AppError::Other(format!(
-                "duplicate {:?} resource for language `{}`",
-                entry.kind, entry.language
-            )));
-        }
-    }
-    Ok(())
-}
-
-fn validate_entry(entry: &DictionaryCatalogEntry) -> Result<()> {
-    if !is_safe_component(&entry.id) || !is_safe_component(&entry.version) {
-        return Err(AppError::Other(
-            "dictionary id/version contains unsafe characters".into(),
-        ));
-    }
-    let supported = matches!(
-        (entry.kind, entry.engine.as_str(), entry.language.as_str()),
-        (ResourceKind::Tokenizer, "lindera-ipadic", "ja")
-            | (ResourceKind::Lexicon, "jmdict-sqlite", "ja")
-    );
-    if !supported {
-        return Err(AppError::Other(format!(
-            "unsupported dictionary resource `{}`",
-            entry.id
-        )));
-    }
-    if entry.archive_bytes == 0
-        || entry.archive_bytes > MAX_ARCHIVE_BYTES
-        || entry.installed_bytes == 0
-        || entry.installed_bytes > MAX_EXTRACTED_BYTES
-    {
-        return Err(AppError::Other(
-            "dictionary size is outside allowed limits".into(),
-        ));
-    }
-    if entry.archive_sha256.len() != 64
-        || !entry
-            .archive_sha256
-            .bytes()
-            .all(|byte| byte.is_ascii_hexdigit())
-    {
-        return Err(AppError::Other("dictionary SHA-256 is invalid".into()));
-    }
-    validate_remote_url(&entry.archive_url)?;
-    validate_remote_url(&entry.license_url)?;
-    Ok(())
-}
-
-fn validate_remote_url(value: &str) -> Result<()> {
-    let url = Url::parse(value)
-        .map_err(|error| AppError::Other(format!("invalid dictionary URL: {error}")))?;
-    if url.scheme() != "https" {
-        return Err(AppError::Other("dictionary URL must use HTTPS".into()));
-    }
-    let host = url.host_str().unwrap_or_default().to_ascii_lowercase();
-    if host != "github.com" && !host.ends_with(".githubusercontent.com") {
-        return Err(AppError::Other(format!(
-            "dictionary URL host `{host}` is not allowed"
-        )));
-    }
-    Ok(())
-}
-
-fn extract_dictionary_archive(
-    archive_path: &Path,
-    output_dir: &Path,
-    limit: u64,
-    kind: ResourceKind,
-) -> Result<()> {
-    std::fs::create_dir_all(output_dir)?;
-    let file = File::open(archive_path)?;
-    let mut archive = ZipArchive::new(file)?;
-    let required: &[&str] = match kind {
-        ResourceKind::Tokenizer => &TOKENIZER_REQUIRED_FILES,
-        ResourceKind::Lexicon => &LEXICON_REQUIRED_FILES,
-    };
-    let allowed = required.iter().copied().collect::<HashSet<_>>();
-    let mut seen = HashSet::new();
-    let mut total = 0u64;
-    for index in 0..archive.len() {
-        let mut entry = archive.by_index(index)?;
-        let name = entry.name().to_string();
-        if !allowed.contains(name.as_str()) || entry.is_dir() {
-            return Err(AppError::Other(format!(
-                "unexpected dictionary archive entry `{name}`"
-            )));
-        }
-        if !seen.insert(name.clone()) {
-            return Err(AppError::Other(format!(
-                "duplicate dictionary archive entry `{name}`"
-            )));
-        }
-        let mut output = File::create(output_dir.join(&name))?;
-        let mut buffer = [0u8; 64 * 1024];
-        loop {
-            let read = entry.read(&mut buffer)?;
-            if read == 0 {
-                break;
-            }
-            total = total
-                .checked_add(read as u64)
-                .ok_or_else(|| AppError::Other("dictionary extracted size overflow".into()))?;
-            if total > limit || total > MAX_EXTRACTED_BYTES {
-                return Err(AppError::Other(
-                    "dictionary archive exceeds extracted size limit".into(),
-                ));
-            }
-            output.write_all(&buffer[..read])?;
-        }
-    }
-    for required_file in required {
-        if !seen.contains(*required_file) {
-            return Err(AppError::Other(format!(
-                "dictionary archive is missing `{required_file}`"
-            )));
-        }
-    }
-    Ok(())
-}
-
 fn emit_progress(
     app: &AppHandle,
     entry: &DictionaryCatalogEntry,
@@ -850,15 +647,6 @@ fn check_cancelled(cancel: &AtomicBool) -> Result<()> {
     } else {
         Ok(())
     }
-}
-
-fn is_safe_component(value: &str) -> bool {
-    !value.is_empty()
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
-        && value != "."
-        && value != ".."
 }
 
 fn primary_subtag(language: &str) -> String {
@@ -908,140 +696,4 @@ async fn remove_managed_dir(root: &Path, path: &Path) -> Result<()> {
     }
     tokio::fs::remove_dir_all(path).await?;
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use zip::{write::SimpleFileOptions, ZipWriter};
-
-    fn entry() -> DictionaryCatalogEntry {
-        DictionaryCatalogEntry {
-            id: "ja-ipadic".into(),
-            kind: ResourceKind::Tokenizer,
-            language: "ja".into(),
-            display_name: "日本語 IPAdic".into(),
-            engine: "lindera-ipadic".into(),
-            version: "2.7.0-20070801.1".into(),
-            archive_url: "https://github.com/patcho810/SuzuRead/releases/download/dictionary-ja-ipadic-1/ja-ipadic.zip".into(),
-            archive_sha256: "a".repeat(64),
-            archive_bytes: 1024,
-            installed_bytes: 2048,
-            license_name: "IPAdic License".into(),
-            license_url: "https://github.com/patcho810/SuzuRead/releases/download/dictionary-ja-ipadic-1/LICENSE.txt".into(),
-        }
-    }
-
-    #[test]
-    fn validates_catalog_and_rejects_duplicates() {
-        let value = entry();
-        validate_catalog(&DictionaryCatalog {
-            schema_version: 1,
-            resources: vec![value.clone()],
-        })
-        .unwrap();
-        assert!(validate_catalog(&DictionaryCatalog {
-            schema_version: 1,
-            resources: vec![value.clone(), value],
-        })
-        .is_err());
-
-        let mut lexicon = entry();
-        lexicon.id = "ja-jmdict".into();
-        lexicon.kind = ResourceKind::Lexicon;
-        lexicon.engine = "jmdict-sqlite".into();
-        validate_catalog(&DictionaryCatalog {
-            schema_version: 1,
-            resources: vec![entry(), lexicon],
-        })
-        .unwrap();
-
-        let mut second_tokenizer = entry();
-        second_tokenizer.id = "ja-ipadic-alt".into();
-        assert!(validate_catalog(&DictionaryCatalog {
-            schema_version: 1,
-            resources: vec![entry(), second_tokenizer],
-        })
-        .is_err());
-    }
-
-    #[test]
-    fn rejects_insecure_or_unsafe_entries() {
-        let mut value = entry();
-        value.archive_url = "http://github.com/file.zip".into();
-        assert!(validate_entry(&value).is_err());
-        let mut value = entry();
-        value.id = "../escape".into();
-        assert!(validate_entry(&value).is_err());
-        let mut value = entry();
-        value.archive_sha256 = "not-a-hash".into();
-        assert!(validate_entry(&value).is_err());
-    }
-
-    #[test]
-    fn extracts_only_complete_whitelisted_archives() {
-        let root =
-            std::env::temp_dir().join(format!("suzuread-dictionary-test-{}", Uuid::new_v4()));
-        std::fs::create_dir_all(&root).unwrap();
-        let archive = root.join("valid.zip");
-        write_test_archive(&archive, TOKENIZER_REQUIRED_FILES.as_slice(), 8);
-        let output = root.join("out");
-        extract_dictionary_archive(&archive, &output, 1024, ResourceKind::Tokenizer).unwrap();
-        for name in TOKENIZER_REQUIRED_FILES {
-            assert!(output.join(name).is_file());
-        }
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn rejects_missing_unexpected_and_oversized_archive_entries() {
-        let root =
-            std::env::temp_dir().join(format!("suzuread-dictionary-test-{}", Uuid::new_v4()));
-        std::fs::create_dir_all(&root).unwrap();
-
-        let missing = root.join("missing.zip");
-        write_test_archive(&missing, &TOKENIZER_REQUIRED_FILES[..6], 8);
-        assert!(extract_dictionary_archive(
-            &missing,
-            &root.join("missing-out"),
-            1024,
-            ResourceKind::Tokenizer,
-        )
-        .is_err());
-
-        let mut names = TOKENIZER_REQUIRED_FILES.to_vec();
-        names.push("../escape");
-        let unexpected = root.join("unexpected.zip");
-        write_test_archive(&unexpected, &names, 8);
-        assert!(extract_dictionary_archive(
-            &unexpected,
-            &root.join("unexpected-out"),
-            1024,
-            ResourceKind::Tokenizer,
-        )
-        .is_err());
-
-        let oversized = root.join("oversized.zip");
-        write_test_archive(&oversized, TOKENIZER_REQUIRED_FILES.as_slice(), 64);
-        assert!(extract_dictionary_archive(
-            &oversized,
-            &root.join("oversized-out"),
-            100,
-            ResourceKind::Tokenizer,
-        )
-        .is_err());
-
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    fn write_test_archive(path: &Path, names: &[&str], bytes_per_file: usize) {
-        let file = File::create(path).unwrap();
-        let mut writer = ZipWriter::new(file);
-        let options = SimpleFileOptions::default();
-        for name in names {
-            writer.start_file(name, options).unwrap();
-            writer.write_all(&vec![7; bytes_per_file]).unwrap();
-        }
-        writer.finish().unwrap();
-    }
 }

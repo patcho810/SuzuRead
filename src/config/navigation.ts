@@ -1,5 +1,5 @@
 import type { Component } from "vue";
-import { BookOpen, Languages, Library, Settings } from "@lucide/vue";
+import { BookOpen, Info, Languages, Library, Settings } from "@lucide/vue";
 
 /**
  * 全局导航项数据契约定义
@@ -29,4 +29,11 @@ export const SETTINGS_NAV_ITEM: NavItem = {
   key: "settings",
   label: "设置",
   icon: Settings,
+};
+
+/** 关于页与设置并列放在侧边栏底部，避免把信息来源混进业务设置。 */
+export const ABOUT_NAV_ITEM: NavItem = {
+  key: "about",
+  label: "关于",
+  icon: Info,
 };

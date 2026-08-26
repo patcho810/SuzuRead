@@ -5,12 +5,7 @@
  */
 import { computed } from "vue";
 import { RouterView, useRoute } from "vue-router";
-import {
-  NConfigProvider,
-  NDialogProvider,
-  NGlobalStyle,
-  NMessageProvider,
-} from "naive-ui";
+import { NConfigProvider, NDialogProvider, NGlobalStyle, NMessageProvider } from "naive-ui";
 import AppTitlebar from "./components/AppTitlebar.vue";
 import AppNav from "./components/AppNav.vue";
 import { useAppTheme } from "./theme/useAppTheme";
@@ -81,4 +76,3 @@ const isWorkspace = computed(() => route.name === "reader" || route.name === "tr
   top: calc(var(--titlebar-height) + 12px);
 }
 </style>
-

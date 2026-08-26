@@ -27,21 +27,21 @@
   --font-ui: "Plus Jakarta Sans", "Noto Sans SC", "Microsoft YaHei UI", system-ui, sans-serif;
   --font-reader: "Source Serif 4", "Noto Serif CJK JP", "Yu Mincho", "Hiragino Mincho ProN", serif;
   --font-label: "Inter", "Noto Sans SC", system-ui, sans-serif;
-  --accent: #FF8C00;
-  --accent-hover: #E07B00;
-  --accent-soft: #FFF3E0;
-  --bg: #F9F7F2;
-  --surface: #FFFFFF;
-  --surface-raised: #FFFFFF;
-  --surface-muted: #F0EBE1;
-  --paper: #F9F7F2;
-  --text: #5D4037;
-  --text-muted: #8D6E63;
-  --text-faint: #BCAAA4;
-  --border: #E8E0D5;
-  --border-strong: #D7CCC8;
-  --danger: #D32F2F;
-  --success: #388E3C;
+  --accent: #ff8c00;
+  --accent-hover: #e07b00;
+  --accent-soft: #fff3e0;
+  --bg: #f9f7f2;
+  --surface: #ffffff;
+  --surface-raised: #ffffff;
+  --surface-muted: #f0ebe1;
+  --paper: #f9f7f2;
+  --text: #5d4037;
+  --text-muted: #8d6e63;
+  --text-faint: #bcaaa4;
+  --border: #e8e0d5;
+  --border-strong: #d7ccc8;
+  --danger: #d32f2f;
+  --success: #388e3c;
   --shadow-sm: 0 2px 8px rgba(93, 64, 55, 0.06);
   --shadow-md: 0 8px 24px rgba(93, 64, 55, 0.12);
   --radius-sm: 8px;
@@ -56,21 +56,21 @@
 
 [data-theme="dark"] {
   color-scheme: dark;
-  --accent: #F97316;
-  --accent-hover: #FDBA74;
+  --accent: #f97316;
+  --accent-hover: #fdba74;
   --accent-soft: #332219;
   --bg: #131417;
-  --surface: #1C1E23;
+  --surface: #1c1e23;
   --surface-raised: #242730;
-  --surface-muted: #2C303A;
-  --paper: #181A1F;
-  --text: #F3F4F6;
-  --text-muted: #9CA3AF;
-  --text-faint: #6B7280;
-  --border: #2D313A;
-  --border-strong: #3F4452;
-  --danger: #F87171;
-  --success: #4ADE80;
+  --surface-muted: #2c303a;
+  --paper: #181a1f;
+  --text: #f3f4f6;
+  --text-muted: #9ca3af;
+  --text-faint: #6b7280;
+  --border: #2d313a;
+  --border-strong: #3f4452;
+  --danger: #f87171;
+  --success: #4ade80;
   --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.4);
   --shadow-md: 0 16px 40px rgba(0, 0, 0, 0.6);
 }
@@ -187,7 +187,6 @@ button {
 }
 
 @media (prefers-reduced-motion: reduce) {
-
   *,
   *::before,
   *::after {

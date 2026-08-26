@@ -19,7 +19,7 @@ export function useChapter(libraryId: Ref<string>, options: UseChapterOptions = 
   const chapterLoading = ref(false);
 
   const selectedChapterMeta = computed(
-    () => manifest.value?.chapters.find((ch) => ch.file === currentChapterFile.value) ?? null
+    () => manifest.value?.chapters.find((ch) => ch.file === currentChapterFile.value) ?? null,
   );
 
   const titleText = computed(() => {
@@ -38,8 +38,7 @@ export function useChapter(libraryId: Ref<string>, options: UseChapterOptions = 
       const preferred = preferredChapterId
         ? manifest.value.chapters.find((ch) => ch.id === preferredChapterId)
         : undefined;
-      currentChapterFile.value =
-        preferred?.file ?? manifest.value.chapters[0]?.file ?? "";
+      currentChapterFile.value = preferred?.file ?? manifest.value.chapters[0]?.file ?? "";
       if (currentChapterFile.value) {
         await loadSelectedChapter();
       }

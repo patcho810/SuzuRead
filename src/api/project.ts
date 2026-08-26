@@ -99,7 +99,10 @@ export function updateProjectMeta(
  * 导出工程为 `.srpkg`（Rust 侧弹保存选择器取目标路径，前端不传路径）。
  * `autoImport` 为 true 时顺带导入书架。用户取消返回 null。
  */
-export function exportProject(projectId: string, autoImport: boolean): Promise<ExportResult | null> {
+export function exportProject(
+  projectId: string,
+  autoImport: boolean,
+): Promise<ExportResult | null> {
   return invoke<ExportResult | null>("export_project", { projectId, autoImport });
 }
 

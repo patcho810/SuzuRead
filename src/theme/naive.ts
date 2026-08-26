@@ -10,7 +10,8 @@ export function createNaiveOverrides(palette: ThemePalette): GlobalThemeOverride
 
   return {
     common: {
-      fontFamily: '"Plus Jakarta Sans", "Noto Sans SC", "Microsoft YaHei UI", system-ui, sans-serif',
+      fontFamily:
+        '"Plus Jakarta Sans", "Noto Sans SC", "Microsoft YaHei UI", system-ui, sans-serif',
       fontFamilyMono: '"Inter", ui-monospace, monospace',
       primaryColor: colors.accent,
       primaryColorHover: colors.accentHover,

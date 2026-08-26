@@ -56,8 +56,12 @@ const warningCount = computed(() => props.issues.length - errorCount.value);
       <span class="vp-caret">{{ collapsed ? "▸" : "▾" }}</span>
       <span class="vp-title">校验</span>
       <template v-if="issues.length">
-        <NTag v-if="errorCount" size="tiny" type="error" :bordered="false">{{ errorCount }} 阻断</NTag>
-        <NTag v-if="warningCount" size="tiny" type="warning" :bordered="false">{{ warningCount }} 提示</NTag>
+        <NTag v-if="errorCount" size="tiny" type="error" :bordered="false"
+          >{{ errorCount }} 阻断</NTag
+        >
+        <NTag v-if="warningCount" size="tiny" type="warning" :bordered="false"
+          >{{ warningCount }} 提示</NTag
+        >
       </template>
       <NTag v-else size="tiny" type="success" :bordered="false">无问题</NTag>
     </button>

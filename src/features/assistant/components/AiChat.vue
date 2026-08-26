@@ -1,9 +1,9 @@
 <script setup lang="ts">
 // AI 对话：气泡流 + 提问框。消费上层传入的 messages，提问经 ask 事件回抛。
-// 目前是 mock 数据（W3）；W4 换成真流式时本组件不用动，只改 useReaderConversation。
+// 消息来源由 useAssistantConversation 隔离，本组件不关心 mock 或真实流式实现。
 import { ref } from "vue";
 import { X } from "@lucide/vue";
-import type { ChatMessage } from "../composables/useReaderConversation";
+import type { ChatMessage } from "../composables/useAssistantConversation";
 
 defineProps<{
   messages: ChatMessage[];
@@ -38,12 +38,7 @@ function submit() {
       </button>
     </header>
     <div class="chat-stream">
-      <div
-        v-for="item in messages"
-        :key="item.id"
-        class="bubble"
-        :class="`bubble--${item.role}`"
-      >
+      <div v-for="item in messages" :key="item.id" class="bubble" :class="`bubble--${item.role}`">
         {{ item.text }}
       </div>
     </div>

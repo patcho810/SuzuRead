@@ -24,12 +24,7 @@ withDefaults(defineProps<Props>(), {
       role="img"
       aria-label="SuzuRead Double Bell Logo"
     >
-      <g
-        stroke="currentColor"
-        stroke-width="2.2"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-      >
+      <g stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
         <!-- Ring -->
         <circle cx="15.5" cy="4.5" r="2" fill="none" />
 
@@ -73,4 +68,3 @@ withDefaults(defineProps<Props>(), {
   letter-spacing: 0;
 }
 </style>
-

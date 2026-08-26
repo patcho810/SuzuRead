@@ -5,22 +5,18 @@
  */
 import { useAppNavigation } from "../composables/useAppNavigation";
 
-const {
-  primaryNavItems,
-  settingsNavItem,
-  activeNavKey,
-  navigateTo,
-} = useAppNavigation();
+const { primaryNavItems, settingsNavItem, aboutNavItem, activeNavKey, navigateTo } =
+  useAppNavigation();
+const utilityNavItems = [settingsNavItem, aboutNavItem];
+
+function navigateNav(key: string) {
+  void navigateTo(key);
+}
 </script>
 
-<template>``
-  <!-- 布局容器 (Layout Container)  -->
+<template>
   <nav class="app-nav" aria-label="主导航">
-
-    <!-- 主导航项区域 (Primary Navigation Items)  -->
     <div class="nav-items">
-
-      <!-- 主导航项循环渲染 -->
       <button
         v-for="item in primaryNavItems"
         :key="item.key"
@@ -29,27 +25,30 @@ const {
         :aria-label="item.label"
         :aria-current="activeNavKey === item.key ? 'page' : undefined"
         :class="{ active: activeNavKey === item.key }"
-        @click="navigateTo(item.key)"
+        @click="navigateNav(item.key)"
       >
         <component :is="item.icon" :size="24" :stroke-width="1.8" />
         <span>{{ item.label }}</span>
       </button>
-
     </div>
 
-    <!-- 底部设置项按钮 (Bottom Settings Button)  -->
-    <button
-      class="nav-settings"
-      type="button"
-      :title="settingsNavItem.label"
-      :aria-label="settingsNavItem.label"
-      :aria-current="activeNavKey === settingsNavItem.key ? 'page' : undefined"
-      :class="{ active: activeNavKey === settingsNavItem.key }"
-      @click="navigateTo(settingsNavItem.key)"
-    >
-      <component :is="settingsNavItem.icon" :size="24" :stroke-width="1.8" />
-      <span>{{ settingsNavItem.label }}</span>
-    </button>
+    <!-- 应用级入口与内容导航分组，关于页不再混入设置内容。 -->
+    <div class="nav-bottom">
+      <button
+        v-for="item in utilityNavItems"
+        :key="item.key"
+        class="nav-settings"
+        type="button"
+        :title="item.label"
+        :aria-label="item.label"
+        :aria-current="activeNavKey === item.key ? 'page' : undefined"
+        :class="{ active: activeNavKey === item.key }"
+        @click="navigateNav(item.key)"
+      >
+        <component :is="item.icon" :size="24" :stroke-width="1.8" />
+        <span>{{ item.label }}</span>
+      </button>
+    </div>
   </nav>
 </template>
 
@@ -93,6 +92,15 @@ const {
 }
 
 .nav-settings {
+  flex: 0 0 auto;
+}
+
+.nav-bottom {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  align-items: center;
   margin-top: auto;
 }
 
@@ -116,4 +124,3 @@ const {
   line-height: 1;
 }
 </style>
-

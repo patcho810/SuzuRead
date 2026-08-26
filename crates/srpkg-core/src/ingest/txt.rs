@@ -269,7 +269,10 @@ mod tests {
         let text = "第一章\nline one\nline two\n\nnext para";
         let chapters = parse(text, &TxtOptions::default()).unwrap();
         assert_eq!(chapters[0].paragraphs.len(), 2);
-        assert_eq!(line_texts(&chapters[0].paragraphs[0]), vec!["line one", "line two"]);
+        assert_eq!(
+            line_texts(&chapters[0].paragraphs[0]),
+            vec!["line one", "line two"]
+        );
         assert_eq!(line_texts(&chapters[0].paragraphs[1]), vec!["next para"]);
     }
 
@@ -278,7 +281,10 @@ mod tests {
         // 行首全角空格 `　`（U+3000）缩进被剥掉。
         let text = "　インデントされた行。";
         let chapters = parse(text, &TxtOptions::default()).unwrap();
-        assert_eq!(line_texts(&chapters[0].paragraphs[0]), vec!["インデントされた行。"]);
+        assert_eq!(
+            line_texts(&chapters[0].paragraphs[0]),
+            vec!["インデントされた行。"]
+        );
         // 全角空格缩进 → indent = true。
         assert!(chapters[0].paragraphs[0].lines[0].indent);
     }
@@ -367,7 +373,9 @@ mod tests {
     #[test]
     fn empty_input_yields_no_chapters() {
         assert!(parse("", &TxtOptions::default()).unwrap().is_empty());
-        assert!(parse("   \n\n  ", &TxtOptions::default()).unwrap().is_empty());
+        assert!(parse("   \n\n  ", &TxtOptions::default())
+            .unwrap()
+            .is_empty());
     }
 
     #[test]

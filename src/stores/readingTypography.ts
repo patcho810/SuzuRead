@@ -8,8 +8,8 @@
 import { defineStore } from "pinia";
 import { computed, reactive, watch } from "vue";
 
-/// 一组排版数值。单位见各字段注释。
-export interface ReaderTypography {
+/** 一组排版数值。单位见各字段注释。 */
+export interface ReadingTypography {
   /** 正文字号（px）。标题按比例放大。 */
   fontSize: number;
   /** 段首缩进（em，相对正文字号）。0 = 不缩进。 */
@@ -26,8 +26,8 @@ export interface ReaderTypography {
   highlightCurrentLine: boolean;
 }
 
-/// 出厂默认，对齐改动前的视觉（indent 2em / gap 22px / padding 24px / line-height 1.75）。
-export const DEFAULT_TYPOGRAPHY: ReaderTypography = {
+/** 出厂默认，对齐既有阅读视觉。 */
+export const DEFAULT_TYPOGRAPHY: ReadingTypography = {
   fontSize: 24,
   indent: 2,
   letterSpacing: 0,
@@ -37,10 +37,10 @@ export const DEFAULT_TYPOGRAPHY: ReaderTypography = {
   highlightCurrentLine: false,
 };
 
-/// 数值字段（可用滑块调节的那些）。布尔开关（highlightCurrentLine）不在此列。
-export type NumericTypographyKey = Exclude<keyof ReaderTypography, "highlightCurrentLine">;
+/** 可通过滑块调节的数值字段。 */
+export type NumericTypographyKey = Exclude<keyof ReadingTypography, "highlightCurrentLine">;
 
-/// 每项的可调范围与步进，UI（滑块）与「读入时钳制」共用这一份，避免脏值。
+/** UI 与持久化数据校验共用的范围，避免两套约束漂移。 */
 export const TYPOGRAPHY_RANGES: Record<
   NumericTypographyKey,
   { min: number; max: number; step: number }
@@ -55,7 +55,7 @@ export const TYPOGRAPHY_RANGES: Record<
 
 const STORAGE_KEY = "suzuread.reader.typography";
 
-/// 把任意读入值钳到合法范围；非数值退回默认。持久化数据可能被手改/跨版本，须防脏。
+/** 把持久化值钳到合法范围；非数值退回默认。 */
 function clamp(key: NumericTypographyKey, value: unknown): number {
   const { min, max } = TYPOGRAPHY_RANGES[key];
   const n = typeof value === "number" ? value : Number(value);
@@ -63,16 +63,19 @@ function clamp(key: NumericTypographyKey, value: unknown): number {
   return Math.min(max, Math.max(min, n));
 }
 
-/// 从 localStorage 读入并逐字段钳制；无数据 / 解析失败时用默认。
-function load(): ReaderTypography {
+/** 从 localStorage 读入并逐字段钳制；无数据或解析失败时使用默认。 */
+function load(): ReadingTypography {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return { ...DEFAULT_TYPOGRAPHY };
-    const parsed = JSON.parse(raw) as Partial<ReaderTypography>;
+    const parsed = JSON.parse(raw) as Partial<ReadingTypography>;
     return {
       fontSize: clamp("fontSize", parsed.fontSize ?? DEFAULT_TYPOGRAPHY.fontSize),
       indent: clamp("indent", parsed.indent ?? DEFAULT_TYPOGRAPHY.indent),
-      letterSpacing: clamp("letterSpacing", parsed.letterSpacing ?? DEFAULT_TYPOGRAPHY.letterSpacing),
+      letterSpacing: clamp(
+        "letterSpacing",
+        parsed.letterSpacing ?? DEFAULT_TYPOGRAPHY.letterSpacing,
+      ),
       lineHeight: clamp("lineHeight", parsed.lineHeight ?? DEFAULT_TYPOGRAPHY.lineHeight),
       paragraphGap: clamp("paragraphGap", parsed.paragraphGap ?? DEFAULT_TYPOGRAPHY.paragraphGap),
       pagePadding: clamp("pagePadding", parsed.pagePadding ?? DEFAULT_TYPOGRAPHY.pagePadding),
@@ -86,9 +89,9 @@ function load(): ReaderTypography {
   }
 }
 
-export const useReaderTypographyStore = defineStore("readerTypography", () => {
+export const useReadingTypographyStore = defineStore("readerTypography", () => {
   // reactive 便于滑块 v-model 直接写字段；watch 深监听落盘。
-  const prefs = reactive<ReaderTypography>(load());
+  const prefs = reactive<ReadingTypography>(load());
 
   watch(
     prefs,
@@ -102,7 +105,7 @@ export const useReaderTypographyStore = defineStore("readerTypography", () => {
     { deep: true },
   );
 
-  /// 供正文容器绑定的 CSS 变量集合。正文样式全部引用这些变量，改偏好即时生效。
+  /** 统一生成正文 CSS 变量，使排版调整同时作用于阅读和翻译界面。 */
   const cssVars = computed(() => ({
     "--reader-font-size": `${prefs.fontSize}px`,
     "--reader-indent": `${prefs.indent}em`,

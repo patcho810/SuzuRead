@@ -13,10 +13,7 @@
 
 /// 句末终止符（拉丁 `.` 另行特判，不在此集合）。
 fn is_terminator(c: char) -> bool {
-    matches!(
-        c,
-        '。' | '！' | '？' | '!' | '?' | '…' | '‥' | '．'
-    )
+    matches!(c, '。' | '！' | '？' | '!' | '?' | '…' | '‥' | '．')
 }
 
 /// 终止符后可粘到前句句尾的右侧闭合符（引号 / 括号）。
@@ -45,8 +42,8 @@ fn is_close_bracket(c: char) -> bool {
 
 /// 已知英文缩写（小写比对，不含结尾的 `.`）。命中则其后的 `.` 不作句界。
 const ABBREVIATIONS: &[&str] = &[
-    "mr", "mrs", "ms", "dr", "prof", "st", "vs", "etc", "e.g", "i.e", "no", "vol",
-    "jan", "feb", "mar", "apr", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec",
+    "mr", "mrs", "ms", "dr", "prof", "st", "vs", "etc", "e.g", "i.e", "no", "vol", "jan", "feb",
+    "mar", "apr", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec",
 ];
 
 /// 把段落文本切成句。见模块级文档。
@@ -157,7 +154,10 @@ mod tests {
     #[test]
     fn splits_japanese_by_maru() {
         let s = split_sentences("むかし王子さまがいました。かれは星に住んでいました。");
-        assert_eq!(s, vec!["むかし王子さまがいました。", "かれは星に住んでいました。"]);
+        assert_eq!(
+            s,
+            vec!["むかし王子さまがいました。", "かれは星に住んでいました。"]
+        );
     }
 
     #[test]

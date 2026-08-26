@@ -107,11 +107,7 @@ export function emptyEditorState(): EditorState {
 /** 句编辑态是否全为默认（用于稀疏 GC：全默认的 key 保存时丢弃）。 */
 export function isDefaultSentenceEditState(s: SentenceEditState): boolean {
   return (
-    !s.translated &&
-    !s.textModified &&
-    !s.tokensStale &&
-    !s.translationStale &&
-    !s.reviewNeeded
+    !s.translated && !s.textModified && !s.tokensStale && !s.translationStale && !s.reviewNeeded
   );
 }
 

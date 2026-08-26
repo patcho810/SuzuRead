@@ -119,7 +119,10 @@ pub fn check_chapter(
         for (i, sentence) in block.sentences.iter().enumerate() {
             let sctx = || format!("block `{}` sentence[{}]", block.id, i);
             if sentence.id.trim().is_empty() {
-                return Err(Error::InvalidPackage(format!("{}: empty sentence id", sctx())));
+                return Err(Error::InvalidPackage(format!(
+                    "{}: empty sentence id",
+                    sctx()
+                )));
             }
             if !seen_sentence_ids.insert(sentence.id.as_str()) {
                 return Err(Error::InvalidPackage(format!(
@@ -167,7 +170,11 @@ pub fn check_block_shape(block: &Block) -> Result<()> {
             }
             // src 必须是合法的包内相对路径（拒绝路径逃逸 / 盘符等）。
             sanitize_entry_name(&img.src).map_err(|_| {
-                Error::InvalidPackage(format!("{}: image src `{}` is not a safe path", ctx(), img.src))
+                Error::InvalidPackage(format!(
+                    "{}: image src `{}` is not a safe path",
+                    ctx(),
+                    img.src
+                ))
             })?;
         }
     }
@@ -198,7 +205,12 @@ pub fn check_sentence_tokens(block_id: &str, sentence: &crate::manifest::Sentenc
 
     let mut prev_end: u32 = 0;
     for (i, tok) in tokens.iter().enumerate() {
-        let ctx = || format!("block `{}` sentence `{}` token[{}]", block_id, sentence.id, i);
+        let ctx = || {
+            format!(
+                "block `{}` sentence `{}` token[{}]",
+                block_id, sentence.id, i
+            )
+        };
 
         // 严格 s < e，拒空 token。
         if tok.s >= tok.e {
@@ -244,9 +256,8 @@ pub fn check_sentence_tokens(block_id: &str, sentence: &crate::manifest::Sentenc
         }
         // surface 一致：UTF-16 切片还原成 String 后逐字节比对。
         let slice = &utf16[tok.s as usize..tok.e as usize];
-        let surface = String::from_utf16(slice).map_err(|_| {
-            Error::InvalidPackage(format!("{}: slice is not valid utf-16", ctx()))
-        })?;
+        let surface = String::from_utf16(slice)
+            .map_err(|_| Error::InvalidPackage(format!("{}: slice is not valid utf-16", ctx())))?;
         if surface != tok.surface {
             return Err(Error::InvalidPackage(format!(
                 "{}: surface `{}` does not match text slice `{}`",

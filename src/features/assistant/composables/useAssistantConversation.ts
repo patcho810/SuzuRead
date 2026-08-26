@@ -1,6 +1,5 @@
-// 阅读会话层：AI 问答气泡流 + 查询历史。
-// 目前全是本地拼的 mock（W3）。W4 接真 provider + 流式 Channel 时，只改这个文件——
-// 组件只消费 messages/queryHistory 和这几个 ask* 方法，实现替换对 UI 透明。
+// 阅读与翻译共用的 AI 问答状态。目前返回本地 mock；组件只依赖稳定的消息与提问接口，
+// 后续接入真实 provider 和流式响应时无需修改 reader/translate 页面。
 import { ref } from "vue";
 import type { Sentence, Token } from "../../../types/srpkg";
 
@@ -14,7 +13,7 @@ export type QueryItem = {
   createdAt: string;
 };
 
-export function useReaderConversation() {
+export function useAssistantConversation() {
   const messages = ref<ChatMessage[]>([]);
   const queryHistory = ref<QueryItem[]>([]);
   let nextMessageId = 1;
@@ -45,7 +44,7 @@ export function useReaderConversation() {
 
     addConversation(
       prompt,
-      answer || "这个词目前只有原文信息，等待 AI provider 接入后可生成解释。"
+      answer || "这个词目前只有原文信息，等待 AI provider 接入后可生成解释。",
     );
     addHistory({
       term: token.surface,
@@ -74,7 +73,10 @@ export function useReaderConversation() {
     if (!trimmed) {
       return;
     }
-    addConversation(trimmed, "已记录这个问题。真实 AI 对话会在 W4/W5 接入 provider 和流式响应后启用。");
+    addConversation(
+      trimmed,
+      "已记录这个问题。真实 AI 对话会在 W4/W5 接入 provider 和流式响应后启用。",
+    );
   }
 
   function addConversation(prompt: string, answer: string) {

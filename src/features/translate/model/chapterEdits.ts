@@ -2,7 +2,7 @@
 //
 // 设计：所有导出函数都是纯函数——不改动入参，返回全新的 { chapter, editor }。
 // 内容真相落在 Chapter（srpkg 结构），编辑态落在 EditorState sidecar（按 id 键控、稀疏存储）。
-// 这样 store 可用返回值做 dirty 追踪与撤销/重做快照，纯逻辑也便于单测。
+// 这样编辑会话可用返回值做 dirty 追踪与撤销/重做快照，纯逻辑也便于单测。
 //
 // 关键不变量：
 // - id 唯一：allocId 扫描当前章所有 block/sentence id + editor.deletedIds 取未占用序号，
@@ -35,9 +35,9 @@ export interface EditResult {
 /**
  * 深拷贝内容 + 编辑态，保证纯函数语义（入参不被改动）。
  *
- * toRaw 先剥响应式：store 传进来的 chapter/editor 是 Vue 的 reactive Proxy，而
+ * toRaw 先剥响应式：会话层传进来的 chapter/editor 可能是 Vue 的 reactive Proxy，而
  * structuredClone 遇到任何 Proxy 都抛 DataCloneError（V8 行为）。剥到原始对象再 clone。
- * store 侧 chapter 是 shallowRef、editor 是 deep ref，两者 .value 都可能被包成 Proxy，
+ * 会话层 chapter 是 shallowRef、editor 是 deep ref，两者 .value 都可能被包成 Proxy，
  * 统一 toRaw 兜底（对已是原始对象的入参 toRaw 是恒等，单测直接传 POJO 也安全）。
  */
 function cloneState(chapter: Chapter, editor: EditorState): EditResult {
@@ -191,7 +191,10 @@ export function splitSentence(
       `split offset ${offsetUtf16} out of range (0, ${text.length}) — empty split not allowed`,
     );
   }
-  if (isHighSurrogate(text.charCodeAt(offsetUtf16 - 1)) && isLowSurrogate(text.charCodeAt(offsetUtf16))) {
+  if (
+    isHighSurrogate(text.charCodeAt(offsetUtf16 - 1)) &&
+    isLowSurrogate(text.charCodeAt(offsetUtf16))
+  ) {
     throw new Error(`split offset ${offsetUtf16} falls inside a surrogate pair`);
   }
 
@@ -251,7 +254,10 @@ export function mergeSentences(
   const secondHas = hasTranslation(second.translation);
   let merged: Translation | null;
   if (firstHas && secondHas) {
-    merged = { text: first.translation!.text + second.translation!.text, translator: first.translation!.translator };
+    merged = {
+      text: first.translation!.text + second.translation!.text,
+      translator: first.translation!.translator,
+    };
   } else if (firstHas) {
     merged = first.translation;
   } else if (secondHas) {
@@ -437,9 +443,7 @@ export function insertBlock(
   const next = cloneState(chapter, editor);
 
   const at =
-    afterBlockId === null
-      ? 0
-      : next.chapter.blocks.findIndex((b) => b.id === afterBlockId) + 1;
+    afterBlockId === null ? 0 : next.chapter.blocks.findIndex((b) => b.id === afterBlockId) + 1;
   if (afterBlockId !== null && at === 0) throw new Error(`block not found: ${afterBlockId}`);
 
   const blockId = allocId(`${next.chapter.chapter_id}-b`, next.chapter, next.editor);
@@ -488,7 +492,8 @@ export function setBlockType(
   blockId: string,
   blockType: BlockType,
 ): EditResult {
-  if (blockType === "image") throw new Error("setBlockType cannot turn a block into an image (MVP)");
+  if (blockType === "image")
+    throw new Error("setBlockType cannot turn a block into an image (MVP)");
   const next = cloneState(chapter, editor);
   const block = findBlock(next.chapter, blockId);
   if (!isTextBlock(block)) throw new Error(`cannot retype image block ${blockId}`);

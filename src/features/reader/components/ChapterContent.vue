@@ -68,8 +68,15 @@ function askToken(event: MouseEvent, token: Token, sentence: Sentence) {
       :key="block.id"
       :data-block-id="block.id"
       class="text-block"
-      :class="[`text-block--${block.type}`, { 'text-block--current': highlight && block.id === currentBlockId }]"
-      :style="block.gap_before ? { marginTop: `calc(var(--reader-para-gap) * ${block.gap_before})` } : undefined"
+      :class="[
+        `text-block--${block.type}`,
+        { 'text-block--current': highlight && block.id === currentBlockId },
+      ]"
+      :style="
+        block.gap_before
+          ? { marginTop: `calc(var(--reader-para-gap) * ${block.gap_before})` }
+          : undefined
+      "
     >
       <template v-if="block.type === 'image'">
         <img
@@ -93,7 +100,10 @@ function askToken(event: MouseEvent, token: Token, sentence: Sentence) {
       </template>
 
       <template v-else>
-        <template v-for="(line, lineIndex) in toLines(block.sentences)" :key="`${block.id}-l${lineIndex}`">
+        <template
+          v-for="(line, lineIndex) in toLines(block.sentences)"
+          :key="`${block.id}-l${lineIndex}`"
+        >
           <p class="sentence" :class="{ 'sentence--indent': line[0].indent }">
             <span
               v-for="sentence in line"
@@ -112,7 +122,9 @@ function askToken(event: MouseEvent, token: Token, sentence: Sentence) {
                   type="button"
                   @click.stop="askToken($event, part.token, sentence)"
                 >
-                  <ruby v-if="(viewMode === 'ruby' || viewMode === 'bilingual') && part.token.phonetic">
+                  <ruby
+                    v-if="(viewMode === 'ruby' || viewMode === 'bilingual') && part.token.phonetic"
+                  >
                     {{ part.text }}
                     <rt>{{ part.token.phonetic }}</rt>
                   </ruby>
@@ -125,7 +137,12 @@ function askToken(event: MouseEvent, token: Token, sentence: Sentence) {
             v-if="viewMode === 'bilingual' && line.some((s) => s.translation?.text)"
             class="translation"
           >
-            {{ line.filter((s) => s.translation?.text).map((s) => s.translation?.text).join("") }}
+            {{
+              line
+                .filter((s) => s.translation?.text)
+                .map((s) => s.translation?.text)
+                .join("")
+            }}
           </p>
         </template>
       </template>
@@ -137,7 +154,7 @@ function askToken(event: MouseEvent, token: Token, sentence: Sentence) {
 .blocks {
   display: flex;
   flex-direction: column;
-  /* 段间距：读者偏好（见 readerTypography store 的 --reader-para-gap）。 */
+  /* 段间距来自共享阅读排版 store 的 --reader-para-gap。 */
   gap: var(--reader-para-gap, 22px);
 }
 
@@ -167,7 +184,7 @@ function askToken(event: MouseEvent, token: Token, sentence: Sentence) {
   margin: 0;
   color: var(--r-text, #f3f1ea);
   font-weight: 650;
-  /* 字号 / 行距 / 字距：读者偏好（见 readerTypography store）。 */
+  /* 字号 / 行距 / 字距来自共享阅读排版 store。 */
   font-size: var(--reader-font-size, 24px);
   line-height: var(--reader-line-height, 1.75);
   letter-spacing: var(--reader-letter-spacing, 0);

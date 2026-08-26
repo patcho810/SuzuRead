@@ -37,7 +37,15 @@ function sent(id: string, text: string, translation: Translation | null = null):
 }
 
 function textBlock(id: string, sentences: Sentence[]): Block {
-  return { id, type: "paragraph", sentences, image: null, translation: null, notes: [], gap_before: 0 };
+  return {
+    id,
+    type: "paragraph",
+    sentences,
+    image: null,
+    translation: null,
+    notes: [],
+    gap_before: 0,
+  };
 }
 
 function imageBlock(id: string): Block {
@@ -74,7 +82,9 @@ function expectUnique(ids: string[]): void {
 
 describe("allocId", () => {
   it("取当前章最大序号 +1", () => {
-    const ch = chapter([textBlock("ch001-b001", [sent("ch001-b001-s001", "a"), sent("ch001-b001-s003", "b")])]);
+    const ch = chapter([
+      textBlock("ch001-b001", [sent("ch001-b001-s001", "a"), sent("ch001-b001-s003", "b")]),
+    ]);
     expect(allocId("ch001-b001-s", ch, emptyEditorState())).toBe("ch001-b001-s004");
   });
 
@@ -99,7 +109,10 @@ describe("editSentenceText", () => {
     const s = r.chapter.blocks[0].sentences[0];
     expect(s.text).toBe("new");
     expect(s.tokens).toEqual([]);
-    expect(r.editor.sentences["ch001-b001-s001"]).toMatchObject({ textModified: true, tokensStale: true });
+    expect(r.editor.sentences["ch001-b001-s001"]).toMatchObject({
+      textModified: true,
+      tokensStale: true,
+    });
   });
 
   it("已有译文时置 translationStale", () => {
@@ -166,19 +179,25 @@ describe("splitSentence", () => {
 
   it("offset=0 抛错（禁止空切分）", () => {
     const ch = chapter([textBlock("ch001-b001", [sent("ch001-b001-s001", "abc")])]);
-    expect(() => splitSentence(ch, emptyEditorState(), "ch001-b001", "ch001-b001-s001", 0)).toThrow();
+    expect(() =>
+      splitSentence(ch, emptyEditorState(), "ch001-b001", "ch001-b001-s001", 0),
+    ).toThrow();
   });
 
   it("offset=text.length 抛错（禁止空切分）", () => {
     const ch = chapter([textBlock("ch001-b001", [sent("ch001-b001-s001", "abc")])]);
-    expect(() => splitSentence(ch, emptyEditorState(), "ch001-b001", "ch001-b001-s001", 3)).toThrow();
+    expect(() =>
+      splitSentence(ch, emptyEditorState(), "ch001-b001", "ch001-b001-s001", 3),
+    ).toThrow();
   });
 
   it("offset 落在 surrogate pair 中间抛错", () => {
     // "𠮷" 是 astral 字符（U+20BB7），占两个 UTF-16 code unit，offset=1 切进 surrogate pair。
     const ch = chapter([textBlock("ch001-b001", [sent("ch001-b001-s001", "a𠮷b")])]);
     // text = "a" + 高代理 + 低代理 + "b"，length=4；offset=2 切进 surrogate pair。
-    expect(() => splitSentence(ch, emptyEditorState(), "ch001-b001", "ch001-b001-s001", 2)).toThrow(/surrogate/);
+    expect(() => splitSentence(ch, emptyEditorState(), "ch001-b001", "ch001-b001-s001", 2)).toThrow(
+      /surrogate/,
+    );
   });
 
   it("offset 落在 surrogate pair 边界（合法）不抛错", () => {
@@ -191,7 +210,9 @@ describe("splitSentence", () => {
 
   it("非整数 offset 抛错", () => {
     const ch = chapter([textBlock("ch001-b001", [sent("ch001-b001-s001", "abcdef")])]);
-    expect(() => splitSentence(ch, emptyEditorState(), "ch001-b001", "ch001-b001-s001", 1.5)).toThrow();
+    expect(() =>
+      splitSentence(ch, emptyEditorState(), "ch001-b001", "ch001-b001-s001", 1.5),
+    ).toThrow();
   });
 });
 
@@ -202,7 +223,13 @@ describe("mergeSentences", () => {
     const ch = chapter([
       textBlock("ch001-b001", [sent("ch001-b001-s001", "abc"), sent("ch001-b001-s002", "def")]),
     ]);
-    const r = mergeSentences(ch, emptyEditorState(), "ch001-b001", "ch001-b001-s001", "ch001-b001-s002");
+    const r = mergeSentences(
+      ch,
+      emptyEditorState(),
+      "ch001-b001",
+      "ch001-b001-s001",
+      "ch001-b001-s002",
+    );
     const sents = r.chapter.blocks[0].sentences;
     expect(sents).toHaveLength(1);
     expect(sents[0].id).toBe("ch001-b001-s001");
@@ -218,25 +245,49 @@ describe("mergeSentences", () => {
         sent("ch001-b001-s002", "def", tr("译2")),
       ]),
     ]);
-    const r = mergeSentences(ch, emptyEditorState(), "ch001-b001", "ch001-b001-s001", "ch001-b001-s002");
+    const r = mergeSentences(
+      ch,
+      emptyEditorState(),
+      "ch001-b001",
+      "ch001-b001-s001",
+      "ch001-b001-s002",
+    );
     expect(r.chapter.blocks[0].sentences[0].translation).toEqual(tr("译1译2"));
     expect(r.editor.sentences["ch001-b001-s001"].translationStale).toBe(true);
   });
 
   it("仅首句有译文 → 保留 + stale", () => {
     const ch = chapter([
-      textBlock("ch001-b001", [sent("ch001-b001-s001", "abc", tr("译1")), sent("ch001-b001-s002", "def")]),
+      textBlock("ch001-b001", [
+        sent("ch001-b001-s001", "abc", tr("译1")),
+        sent("ch001-b001-s002", "def"),
+      ]),
     ]);
-    const r = mergeSentences(ch, emptyEditorState(), "ch001-b001", "ch001-b001-s001", "ch001-b001-s002");
+    const r = mergeSentences(
+      ch,
+      emptyEditorState(),
+      "ch001-b001",
+      "ch001-b001-s001",
+      "ch001-b001-s002",
+    );
     expect(r.chapter.blocks[0].sentences[0].translation).toEqual(tr("译1"));
     expect(r.editor.sentences["ch001-b001-s001"].translationStale).toBe(true);
   });
 
   it("仅次句有译文 → 保留 + stale", () => {
     const ch = chapter([
-      textBlock("ch001-b001", [sent("ch001-b001-s001", "abc"), sent("ch001-b001-s002", "def", tr("译2"))]),
+      textBlock("ch001-b001", [
+        sent("ch001-b001-s001", "abc"),
+        sent("ch001-b001-s002", "def", tr("译2")),
+      ]),
     ]);
-    const r = mergeSentences(ch, emptyEditorState(), "ch001-b001", "ch001-b001-s001", "ch001-b001-s002");
+    const r = mergeSentences(
+      ch,
+      emptyEditorState(),
+      "ch001-b001",
+      "ch001-b001-s001",
+      "ch001-b001-s002",
+    );
     expect(r.chapter.blocks[0].sentences[0].translation).toEqual(tr("译2"));
     expect(r.editor.sentences["ch001-b001-s001"].translationStale).toBe(true);
   });
@@ -245,7 +296,13 @@ describe("mergeSentences", () => {
     const ch = chapter([
       textBlock("ch001-b001", [sent("ch001-b001-s001", "abc"), sent("ch001-b001-s002", "def")]),
     ]);
-    const r = mergeSentences(ch, emptyEditorState(), "ch001-b001", "ch001-b001-s001", "ch001-b001-s002");
+    const r = mergeSentences(
+      ch,
+      emptyEditorState(),
+      "ch001-b001",
+      "ch001-b001-s001",
+      "ch001-b001-s002",
+    );
     expect(r.chapter.blocks[0].sentences[0].translation).toBeNull();
     expect(r.editor.sentences["ch001-b001-s001"].translationStale).toBe(false);
   });
@@ -320,10 +377,24 @@ describe("deleteSentence", () => {
 describe("injectTranslation", () => {
   it("注入译文，置 translated 清 translationStale", () => {
     const ch = chapter([textBlock("ch001-b001", [sent("ch001-b001-s001", "a")])]);
-    const editor = { ...emptyEditorState(), sentences: { "ch001-b001-s001": { translated: false, textModified: false, tokensStale: false, translationStale: true, reviewNeeded: false } } };
+    const editor = {
+      ...emptyEditorState(),
+      sentences: {
+        "ch001-b001-s001": {
+          translated: false,
+          textModified: false,
+          tokensStale: false,
+          translationStale: true,
+          reviewNeeded: false,
+        },
+      },
+    };
     const r = injectTranslation(ch, editor, "ch001-b001", "ch001-b001-s001", "译文");
     expect(r.chapter.blocks[0].sentences[0].translation).toEqual(tr("译文"));
-    expect(r.editor.sentences["ch001-b001-s001"]).toMatchObject({ translated: true, translationStale: false });
+    expect(r.editor.sentences["ch001-b001-s001"]).toMatchObject({
+      translated: true,
+      translationStale: false,
+    });
   });
 
   it("空译文清除 translation，translated=false", () => {
@@ -334,7 +405,14 @@ describe("injectTranslation", () => {
 
   it("translator 默认 human，可覆盖", () => {
     const ch = chapter([textBlock("ch001-b001", [sent("ch001-b001-s001", "a")])]);
-    const r = injectTranslation(ch, emptyEditorState(), "ch001-b001", "ch001-b001-s001", "译文", "ai");
+    const r = injectTranslation(
+      ch,
+      emptyEditorState(),
+      "ch001-b001",
+      "ch001-b001-s001",
+      "译文",
+      "ai",
+    );
     expect(r.chapter.blocks[0].sentences[0].translation).toEqual(tr("译文", "ai"));
   });
 });
@@ -354,12 +432,17 @@ describe("splitBlock", () => {
     expect(r.chapter.blocks).toHaveLength(2);
     expect(r.chapter.blocks[0].id).toBe("ch001-b001");
     expect(r.chapter.blocks[0].sentences.map((s) => s.id)).toEqual(["ch001-b001-s001"]);
-    expect(r.chapter.blocks[1].sentences.map((s) => s.id)).toEqual(["ch001-b001-s002", "ch001-b001-s003"]);
+    expect(r.chapter.blocks[1].sentences.map((s) => s.id)).toEqual([
+      "ch001-b001-s002",
+      "ch001-b001-s003",
+    ]);
     expectUnique(allIds(r.chapter));
   });
 
   it("切点在块首（idx=0）抛错（会留空块）", () => {
-    const ch = chapter([textBlock("ch001-b001", [sent("ch001-b001-s001", "a"), sent("ch001-b001-s002", "b")])]);
+    const ch = chapter([
+      textBlock("ch001-b001", [sent("ch001-b001-s001", "a"), sent("ch001-b001-s002", "b")]),
+    ]);
     expect(() => splitBlock(ch, emptyEditorState(), "ch001-b001", "ch001-b001-s001")).toThrow();
   });
 
@@ -379,7 +462,10 @@ describe("mergeBlocks", () => {
     ]);
     const r = mergeBlocks(ch, emptyEditorState(), "ch001-b001", "ch001-b002");
     expect(r.chapter.blocks).toHaveLength(1);
-    expect(r.chapter.blocks[0].sentences.map((s) => s.id)).toEqual(["ch001-b001-s001", "ch001-b002-s001"]);
+    expect(r.chapter.blocks[0].sentences.map((s) => s.id)).toEqual([
+      "ch001-b001-s001",
+      "ch001-b002-s001",
+    ]);
     expect(r.editor.deletedIds).toContain("ch001-b002");
     expectUnique(allIds(r.chapter));
   });
@@ -394,7 +480,10 @@ describe("mergeBlocks", () => {
   });
 
   it("图片块拒绝合并", () => {
-    const ch = chapter([textBlock("ch001-b001", [sent("ch001-b001-s001", "a")]), imageBlock("ch001-b002")]);
+    const ch = chapter([
+      textBlock("ch001-b001", [sent("ch001-b001-s001", "a")]),
+      imageBlock("ch001-b002"),
+    ]);
     expect(() => mergeBlocks(ch, emptyEditorState(), "ch001-b001", "ch001-b002")).toThrow();
   });
 });
@@ -496,7 +585,7 @@ describe("稀疏编辑态", () => {
 
 // ---- 纯函数不变量：绝不改动入参 --------------------------------------------
 //
-// 这是 translateSession store「引用捕获快照」优化的 load-bearing 前提：撤销/重做栈不再
+// 这是 useTranslateEditor「引用捕获快照」优化的 load-bearing 前提：撤销/重做栈不再
 // 深拷贝，直接持有旧 chapter/editor 引用；一旦某个 edit 函数原地改了入参，栈内历史就会被
 // 就地篡改，撤销将得到错误状态。此处对每个 edit 深冻结入参，任何原地写入都会抛 TypeError。
 describe("纯函数不变量：不改动入参", () => {
@@ -545,7 +634,9 @@ describe("纯函数不变量：不改动入参", () => {
   });
   it("injectTranslation 不写冻结入参", () => {
     const { ch, editor } = fixture();
-    expect(() => injectTranslation(ch, editor, "ch001-b001", "ch001-b001-s001", "新译")).not.toThrow();
+    expect(() =>
+      injectTranslation(ch, editor, "ch001-b001", "ch001-b001-s001", "新译"),
+    ).not.toThrow();
   });
   it("splitBlock 不写冻结入参", () => {
     const { ch, editor } = fixture();

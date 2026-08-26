@@ -26,9 +26,13 @@ const filtered = computed(() => {
 
 async function refresh() {
   loading.value = true;
-  try { packages.value = await listPackages(); }
-  catch (error) { message.error(`加载书架失败：${String(error)}`); }
-  finally { loading.value = false; }
+  try {
+    packages.value = await listPackages();
+  } catch (error) {
+    message.error(`加载书架失败：${String(error)}`);
+  } finally {
+    loading.value = false;
+  }
 }
 
 async function onImport() {
@@ -38,11 +42,16 @@ async function onImport() {
     const result = await importPackage();
     if (!result) return;
     message[result.alreadyExisted ? "info" : "success"](
-      result.alreadyExisted ? `《${result.record.title}》已在书架中` : `已导入《${result.record.title}》`,
+      result.alreadyExisted
+        ? `《${result.record.title}》已在书架中`
+        : `已导入《${result.record.title}》`,
     );
     await refresh();
-  } catch (error) { message.error(`导入失败：${String(error)}`); }
-  finally { importing.value = false; }
+  } catch (error) {
+    message.error(`导入失败：${String(error)}`);
+  } finally {
+    importing.value = false;
+  }
 }
 
 function openReader(pkg: PackageRecord) {
@@ -50,8 +59,13 @@ function openReader(pkg: PackageRecord) {
 }
 
 async function onDelete(pkg: PackageRecord) {
-  try { await deletePackage(pkg.library_id); message.success(`已移除《${pkg.title}》`); await refresh(); }
-  catch (error) { message.error(`移除失败：${String(error)}`); }
+  try {
+    await deletePackage(pkg.library_id);
+    message.success(`已移除《${pkg.title}》`);
+    await refresh();
+  } catch (error) {
+    message.error(`移除失败：${String(error)}`);
+  }
 }
 
 watch(
@@ -73,19 +87,44 @@ onMounted(refresh);
       <div>
         <h1 class="view-title">我的书架</h1>
       </div>
-      <button class="surface-button surface-button--primary import-button" type="button" :disabled="importing" @click="onImport">
+      <button
+        class="surface-button surface-button--primary import-button"
+        type="button"
+        :disabled="importing"
+        @click="onImport"
+      >
         <Upload :size="17" />{{ importing ? "正在导入" : "导入书籍" }}
       </button>
     </header>
 
     <div class="library-toolbar">
-      <NInput v-model:value="search" clearable class="library-search" placeholder="搜索书名或作者" aria-label="搜索书架">
+      <NInput
+        v-model:value="search"
+        clearable
+        class="library-search"
+        placeholder="搜索书名或作者"
+        aria-label="搜索书架"
+      >
         <template #prefix><Search :size="17" /></template>
       </NInput>
       <span class="library-count">{{ filtered.length }} 本书</span>
       <div class="view-switch" aria-label="显示方式">
-        <button type="button" aria-label="网格视图" :aria-pressed="view === 'grid'" @click="view = 'grid'"><Grid2X2 :size="17" /></button>
-        <button type="button" aria-label="列表视图" :aria-pressed="view === 'list'" @click="view = 'list'"><List :size="18" /></button>
+        <button
+          type="button"
+          aria-label="网格视图"
+          :aria-pressed="view === 'grid'"
+          @click="view = 'grid'"
+        >
+          <Grid2X2 :size="17" />
+        </button>
+        <button
+          type="button"
+          aria-label="列表视图"
+          :aria-pressed="view === 'list'"
+          @click="view = 'list'"
+        >
+          <List :size="18" />
+        </button>
       </div>
     </div>
 
@@ -101,7 +140,9 @@ onMounted(refresh);
       <span class="empty-library__icon"><BookOpenText :size="35" /></span>
       <h2>给书架放入第一本书</h2>
       <p>导入 .srpkg 阅读包，正文、译文和阅读进度都会保存在本机。</p>
-      <button class="surface-button surface-button--primary" type="button" @click="onImport"><Plus :size="17" />导入书籍</button>
+      <button class="surface-button surface-button--primary" type="button" @click="onImport">
+        <Plus :size="17" />导入书籍
+      </button>
     </section>
 
     <NEmpty v-else-if="filtered.length === 0" description="没有匹配的书籍" class="search-empty" />
@@ -126,8 +167,18 @@ onMounted(refresh);
 </template>
 
 <style scoped>
-.library-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; }
-.import-button { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+.library-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
+}
+.import-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
 .library-toolbar {
   min-height: 64px;
   display: flex;
@@ -137,16 +188,54 @@ onMounted(refresh);
   border-top: 1px solid var(--border);
   border-bottom: 1px solid var(--border);
 }
-.library-search { width: min(380px, 52vw); }
-.library-count { margin-left: auto; color: var(--text-faint); font: 12px var(--font-label); }
-.view-switch { display: flex; border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: hidden; }
-.view-switch button { width: 35px; height: 32px; display: grid; place-items: center; border: 0; color: var(--text-muted); background: var(--surface-raised); cursor: pointer; }
-.view-switch button + button { border-left: 1px solid var(--border); }
-.view-switch button[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }
-.book-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(154px, 1fr)); gap: 32px 24px; }
-.book-list { display: grid; gap: 8px; }
-.book-skeleton { min-width: 0; }
-.book-skeleton__cover { aspect-ratio: 0.7; margin-bottom: 12px; border-radius: var(--radius-md); }
+.library-search {
+  width: min(380px, 52vw);
+}
+.library-count {
+  margin-left: auto;
+  color: var(--text-faint);
+  font: 12px var(--font-label);
+}
+.view-switch {
+  display: flex;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+.view-switch button {
+  width: 35px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  color: var(--text-muted);
+  background: var(--surface-raised);
+  cursor: pointer;
+}
+.view-switch button + button {
+  border-left: 1px solid var(--border);
+}
+.view-switch button[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.book-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(154px, 1fr));
+  gap: 32px 24px;
+}
+.book-list {
+  display: grid;
+  gap: 8px;
+}
+.book-skeleton {
+  min-width: 0;
+}
+.book-skeleton__cover {
+  aspect-ratio: 0.7;
+  margin-bottom: 12px;
+  border-radius: var(--radius-md);
+}
 .add-book-card {
   min-height: 260px;
   display: flex;
@@ -160,18 +249,62 @@ onMounted(refresh);
   background: transparent;
   cursor: pointer;
 }
-.add-book-card:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
-.add-book-card strong { color: currentColor; font-size: 13px; }
-.add-book-card span { font-size: 11px; }
-.empty-library { min-height: 350px; display: grid; justify-items: center; align-content: center; text-align: center; }
-.empty-library__icon { width: 70px; height: 70px; display: grid; place-items: center; border-radius: 50%; color: var(--accent); background: var(--accent-soft); }
-.empty-library h2 { margin: 18px 0 7px; font-size: 20px; }
-.empty-library p { max-width: 46ch; margin: 0 0 20px; color: var(--text-muted); line-height: 1.65; }
-.empty-library button { display: inline-flex; align-items: center; gap: 7px; }
-.search-empty { padding: 80px 0; }
+.add-book-card:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.add-book-card strong {
+  color: currentColor;
+  font-size: 13px;
+}
+.add-book-card span {
+  font-size: 11px;
+}
+.empty-library {
+  min-height: 350px;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  text-align: center;
+}
+.empty-library__icon {
+  width: 70px;
+  height: 70px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.empty-library h2 {
+  margin: 18px 0 7px;
+  font-size: 20px;
+}
+.empty-library p {
+  max-width: 46ch;
+  margin: 0 0 20px;
+  color: var(--text-muted);
+  line-height: 1.65;
+}
+.empty-library button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.search-empty {
+  padding: 80px 0;
+}
 @media (max-width: 760px) {
-  .library-head { align-items: flex-start; }
-  .book-grid { grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 24px 18px; }
-  .library-count { display: none; }
+  .library-head {
+    align-items: flex-start;
+  }
+  .book-grid {
+    grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+    gap: 24px 18px;
+  }
+  .library-count {
+    display: none;
+  }
 }
 </style>

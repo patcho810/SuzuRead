@@ -101,8 +101,7 @@ export function useDictionaryLookup() {
         },
       },
       ...history.value.filter(
-        (item) =>
-          item.term !== state.token?.surface || item.phonetic !== state.token?.phonetic,
+        (item) => item.term !== state.token?.surface || item.phonetic !== state.token?.phonetic,
       ),
     ].slice(0, 50);
   }

@@ -19,9 +19,7 @@ export function formatBytes(bytes: number): string {
 
 export function progressPercent(value: DictionaryInstallProgress): number {
   if (value.phase !== "downloading") return value.phase === "complete" ? 100 : 96;
-  return value.totalBytes > 0
-    ? Math.min(100, (value.downloadedBytes / value.totalBytes) * 100)
-    : 0;
+  return value.totalBytes > 0 ? Math.min(100, (value.downloadedBytes / value.totalBytes) * 100) : 0;
 }
 
 export function phaseLabel(value: DictionaryInstallProgress): string {

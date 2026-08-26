@@ -4,8 +4,7 @@
 import type { Sentence, Token } from "../../../types/srpkg";
 
 export type SentencePart =
-  | { kind: "text"; text: string }
-  | { kind: "token"; text: string; token: Token };
+  { kind: "text"; text: string } | { kind: "token"; text: string; token: Token };
 
 export function sentenceParts(sentence: Sentence): SentencePart[] {
   if (!sentence.tokens.length) {

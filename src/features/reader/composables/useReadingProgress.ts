@@ -3,7 +3,11 @@
 // 定位锚点是块的 data-block-id（章内稳定），比纯 scrollTop 抗字号/排版变化——
 // 读者改了字号后重开，仍能回到「同一个块」而不是同一个像素位置。
 import { onBeforeUnmount, ref, type Ref } from "vue";
-import { getReadingProgress, saveReadingProgress, type ReadingProgress } from "../../../api/progress";
+import {
+  getReadingProgress,
+  saveReadingProgress,
+  type ReadingProgress,
+} from "../../../api/progress";
 
 export type UseReadingProgressOptions = {
   /** 取当前滚动容器（正文 pane）。返回 null 时跳过（未挂载/切换中）。 */

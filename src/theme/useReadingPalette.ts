@@ -4,13 +4,13 @@
 // 各子组件统一改用 var(--r-*)。dark 一套即主题改造前的原视觉，也是各处 CSS 的 fallback。
 //
 // 为什么单列成模块：NPopover / NSelect 的内容会被 teleport 到 body，
-// .reader-shell 上的变量不会继承过去，那些浮层组件需要各自再绑一份（见 useReaderPalette）。
+// .reader-shell 上的变量不会继承过去，那些浮层组件需要各自再绑一份（见 useReadingPalette）。
 import { computed } from "vue";
-import { useSettingsStore } from "../../stores/settings";
+import { useSettingsStore } from "../stores/settings";
 
-export type ReaderPalette = Record<string, string>;
+export type ReadingPalette = Record<string, string>;
 
-export const READER_PALETTES: Record<"dark" | "light", ReaderPalette> = {
+export const READING_PALETTES: Record<"dark" | "light", ReadingPalette> = {
   dark: {
     "--r-bg": "#211b17",
     "--r-bar-bg": "#241e1a",
@@ -59,8 +59,8 @@ export const READER_PALETTES: Record<"dark" | "light", ReaderPalette> = {
   },
 };
 
-/// 当前主题对应的 --r-* 变量集合。用于 .reader-shell 以及 teleport 出去的浮层。
-export function useReaderPalette() {
+/** 当前主题对应的 --r-* 变量集合，同时供正文容器与 teleport 浮层绑定。 */
+export function useReadingPalette() {
   const settings = useSettingsStore();
-  return computed(() => READER_PALETTES[settings.theme]);
+  return computed(() => READING_PALETTES[settings.theme]);
 }

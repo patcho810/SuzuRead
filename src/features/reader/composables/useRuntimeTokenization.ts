@@ -3,12 +3,7 @@ import { tokenizeTexts } from "../../../api/dictionary";
 import type { Chapter, Manifest, Sentence } from "../../../types/srpkg";
 
 export type RuntimeTokenizationStatus =
-  | "idle"
-  | "running"
-  | "ready"
-  | "missing_dictionary"
-  | "unsupported_language"
-  | "error";
+  "idle" | "running" | "ready" | "missing_dictionary" | "unsupported_language" | "error";
 
 const CHUNK_SIZE = 128;
 

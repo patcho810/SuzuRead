@@ -1,16 +1,16 @@
 <script setup lang="ts">
 // 阅读排版设置：从顶栏 ⋯ 弹出，逐项滑块调节缩进/字距/行距/段距/正文边距。
-// 只读写 readerTypography store；数值即时落到 CSS 变量（见 ReaderView），改完即见。
+// 只读写共享阅读排版 store；数值即时落到 CSS 变量，reader/translate 都可复用。
 import { NButton, NPopover, NSlider, NSwitch, NTooltip } from "naive-ui";
 import { storeToRefs } from "pinia";
-import { useReaderTypographyStore, TYPOGRAPHY_RANGES } from "../../../stores/readerTypography";
-import { useReaderPalette } from "../palette";
+import { useReadingTypographyStore, TYPOGRAPHY_RANGES } from "../../stores/readingTypography";
+import { useReadingPalette } from "../../theme/useReadingPalette";
 
-const store = useReaderTypographyStore();
+const store = useReadingTypographyStore();
 const { prefs } = storeToRefs(store);
 
 // 面板内容被 NPopover teleport 到 body，拿不到 .reader-shell 上的 --r-* 继承，自己绑一份。
-const readerVars = useReaderPalette();
+const readerVars = useReadingPalette();
 
 // 每行一项：字段 key + 中文标签 + 数值格式化（滑块 tooltip / 右侧读数共用）。
 const rows: {

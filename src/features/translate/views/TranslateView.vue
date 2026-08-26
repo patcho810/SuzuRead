@@ -1,21 +1,22 @@
 <script setup lang="ts">
 // 翻译编辑器主视图。IDE 式外壳：顶栏（收纳章节选择器 + 面板开关）+ 主 grid + 底栏校验。
 // 主 grid 列随面板开关动态：[术语栏?] [正文] [AI/历史?]。正文复用阅读页 --reader-* 排版。
-// 结构编辑（split/merge/insert/delete）仍不暴露；本轮 AI/历史挂 mock，真接入留 W4/W5。
+// 页面只协调布局、路由和会话；内容编辑与保存不变量由页面作用域 composable/service 负责。
 import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
-import { storeToRefs } from "pinia";
-import { NSpin, NEmpty, NButton, NCheckbox, useMessage, useDialog } from "naive-ui";
-import { useTranslateSessionStore, ExportCheckFailed } from "../../../stores/translateSession";
-import { useReaderPalette } from "../../reader/palette";
-import { useReaderTypographyStore } from "../../../stores/readerTypography";
-import { useReaderConversation } from "../../reader/composables/useReaderConversation";
+import { NSpin, NEmpty, NButton, useMessage, useDialog } from "naive-ui";
+import { useTranslateSession, ExportCheckFailed } from "../composables/useTranslateSession";
+import { useReadingPalette } from "../../../theme/useReadingPalette";
+import { useReadingTypographyStore } from "../../../stores/readingTypography";
+import { useAssistantConversation } from "../../assistant/composables/useAssistantConversation";
 import ProjectTopbar from "../components/ProjectTopbar.vue";
 import TranslationCanvas from "../components/TranslationCanvas.vue";
 import GlossarySidebar from "../components/GlossarySidebar.vue";
 import ValidationPanel from "../components/ValidationPanel.vue";
-import AiChat from "../../reader/components/AiChat.vue";
-import QueryHistory from "../../reader/components/QueryHistory.vue";
+import ExportProjectDialogContent from "../components/ExportProjectDialogContent.vue";
+import { useEditorShortcuts } from "../composables/useEditorShortcuts";
+import AiChat from "../../assistant/components/AiChat.vue";
+import QueryHistory from "../../assistant/components/QueryHistory.vue";
 import type { ValidationIssue } from "../../../types/editor";
 
 const props = defineProps<{ projectId: string }>();
@@ -23,29 +24,33 @@ const props = defineProps<{ projectId: string }>();
 const router = useRouter();
 const message = useMessage();
 const dialog = useDialog();
-const session = useTranslateSessionStore();
+const session = useTranslateSession();
 
-// 面板开关（放 store：顶栏读/写、主 grid 依赖）。
-const { showGlossary, showAi, showHistory } = storeToRefs(session);
+// 面板开关只服务当前工作区布局，不属于需要持久化的翻译会话。
+const showGlossary = ref(false);
+const showAi = ref(false);
+const showHistory = ref(false);
 
 // 编辑器复用阅读界面的 --r-* 调色板（视觉一致），挂在 .translate-shell 上继承穿透。
-const editorVars = useReaderPalette();
+const editorVars = useReadingPalette();
 // 正文复用阅读页 --reader-* 排版偏好（字号/行距/缩进/段距/页边距），与阅读页共享同一 store。
-const typography = useReaderTypographyStore();
+const typography = useReadingTypographyStore();
 
-// AI / 历史本轮仍是 mock（罐头数据）；真流式 + 落库留 W4/W5，届时只换此组合式实现。
-const conversation = useReaderConversation();
+// AI / 历史目前是 mock；真实 provider 接入时只替换 assistant feature，不改工作区布局。
+const conversation = useAssistantConversation();
 
 // 右列是否有内容（AI 或历史任一开）——决定主 grid 是否留出右栏。
 const showRight = computed(() => showAi.value || showHistory.value);
-const sentenceTotal = computed(() =>
-  session.chapter?.blocks.reduce((total, block) => total + block.sentences.length, 0) ?? 0,
+const sentenceTotal = computed(
+  () => session.chapter?.blocks.reduce((total, block) => total + block.sentences.length, 0) ?? 0,
 );
-const translatedTotal = computed(() =>
-  session.chapter?.blocks.reduce(
-    (total, block) => total + block.sentences.filter((sentence) => sentence.translation?.text.trim()).length,
-    0,
-  ) ?? 0,
+const translatedTotal = computed(
+  () =>
+    session.chapter?.blocks.reduce(
+      (total, block) =>
+        total + block.sentences.filter((sentence) => sentence.translation?.text.trim()).length,
+      0,
+    ) ?? 0,
 );
 
 async function open() {
@@ -58,7 +63,7 @@ async function open() {
   }
 }
 
-// store 落盘失败会写 errorMsg；监听转成 message 提示（避免静默）。
+// 持久化模块会把落盘失败写入 errorMsg；页面监听后转成用户可见提示。
 watch(
   () => session.errorMsg,
   (msg) => {
@@ -76,8 +81,7 @@ async function onSelectChapter(file: string) {
   }
 }
 
-// 导出：弹确认框让用户勾选「同时导入书架」，再走 store.exportProject。
-// 勾选态用一个随 dialog 存活的 ref，dialog 内容用渲染函数挂 NCheckbox。
+// 导出确认仍使用全局 dialog，但内容独立成组件，页面只处理导出流程。
 const autoImport = ref(false);
 
 function onExport() {
@@ -85,17 +89,10 @@ function onExport() {
   dialog.create({
     title: "导出 .srpkg",
     content: () =>
-      h("div", { class: "export-dialog" }, [
-        h("p", { class: "export-hint" }, "重建并校验工程，导出为可发布的 .srpkg 包。"),
-        h(
-          NCheckbox,
-          {
-            checked: autoImport.value,
-            "onUpdate:checked": (v: boolean) => (autoImport.value = v),
-          },
-          { default: () => "同时导入书架" },
-        ),
-      ]),
+      h(ExportProjectDialogContent, {
+        checked: autoImport.value,
+        "onUpdate:checked": (value: boolean) => (autoImport.value = value),
+      }),
     positiveText: "导出",
     negativeText: "取消",
     onPositiveClick: () => doExport(autoImport.value),
@@ -111,7 +108,7 @@ async function doExport(withImport: boolean) {
     message.success(`已导出 ${result.fileName}${suffix}`);
   } catch (e) {
     if (e instanceof ExportCheckFailed) {
-      // 校验拦下：issues 已回填 store，展开底栏面板提示用户。
+      // 校验拦下：issues 已回填当前会话，展开底栏面板提示用户。
       panelOpen.value = true;
       message.warning(`导出被校验拦下：${e.issues.length} 个问题待处理`);
     } else {
@@ -155,28 +152,20 @@ async function onBack() {
   router.push({ name: "projects" });
 }
 
-// 键盘：Ctrl+Z 撤销 / Ctrl+Shift+Z 重做 / Ctrl+S 保存。
-function onKeydown(e: KeyboardEvent) {
-  if (!(e.ctrlKey || e.metaKey)) return;
-  const key = e.key.toLowerCase();
-  if (key === "z") {
-    e.preventDefault();
-    if (e.shiftKey) session.redo();
-    else session.undo();
-  } else if (key === "s") {
-    e.preventDefault();
+useEditorShortcuts({
+  undo: session.undo,
+  redo: session.redo,
+  save: () => {
     commitActiveEditor();
     void session.save();
-  }
-}
+  },
+});
 
 onMounted(() => {
   void open();
-  window.addEventListener("keydown", onKeydown);
 });
 
 onBeforeUnmount(() => {
-  window.removeEventListener("keydown", onKeydown);
   // 离开编辑器前 flush 落盘 + 清空会话。
   commitActiveEditor();
   void session.flushSave().finally(() => session.reset());
@@ -196,6 +185,9 @@ const bodyEl = ref<HTMLElement | null>(null);
 <template>
   <div class="translate-shell" :style="editorVars">
     <ProjectTopbar
+      v-model:show-glossary="showGlossary"
+      v-model:show-ai="showAi"
+      v-model:show-history="showHistory"
       :title="session.manifest?.title ?? '翻译工程'"
       :chapters="session.chapters"
       :current-chapter-file="session.currentChapterFile"
@@ -203,21 +195,20 @@ const bodyEl = ref<HTMLElement | null>(null);
       :saving="session.saving"
       :can-undo="session.canUndo"
       :can-redo="session.canRedo"
-      v-model:show-glossary="showGlossary"
-      v-model:show-ai="showAi"
-      v-model:show-history="showHistory"
       @back="onBack"
-      @save="() => { commitActiveEditor(); void session.save(); }"
+      @save="
+        () => {
+          commitActiveEditor();
+          void session.save();
+        }
+      "
       @undo="session.undo()"
       @redo="session.redo()"
       @export="onExport"
       @update:current-chapter-file="onSelectChapter"
     />
 
-    <div
-      class="translate-body"
-      :class="{ 'has-glossary': showGlossary, 'has-right': showRight }"
-    >
+    <div class="translate-body" :class="{ 'has-glossary': showGlossary, 'has-right': showRight }">
       <GlossarySidebar
         v-if="showGlossary"
         class="ts-glossary"
@@ -235,10 +226,16 @@ const bodyEl = ref<HTMLElement | null>(null);
               :chapter="session.chapter"
               :editor="session.editor"
               @save-translation="(b, s, t) => session.injectTranslation(b, s, t)"
-              @toggle-sentence-review="(b, s, review) => session.setSentenceReviewNeeded(b, s, review)"
+              @toggle-sentence-review="
+                (b, s, review) => session.setSentenceReviewNeeded(b, s, review)
+              "
             />
           </template>
-          <NEmpty v-else-if="!session.chapterLoading" description="选择上方章节开始编辑" class="ts-empty">
+          <NEmpty
+            v-else-if="!session.chapterLoading"
+            description="选择上方章节开始编辑"
+            class="ts-empty"
+          >
             <template v-if="session.chapters.length === 0" #extra>
               <NButton size="small" @click="onBack">返回工程列表</NButton>
             </template>
@@ -253,13 +250,19 @@ const bodyEl = ref<HTMLElement | null>(null);
           :messages="conversation.messages.value"
           @ask="conversation.askQuestion"
         />
-        <QueryHistory v-show="showHistory" class="ts-right__history" :items="conversation.queryHistory.value" />
+        <QueryHistory
+          v-show="showHistory"
+          class="ts-right__history"
+          :items="conversation.queryHistory.value"
+        />
       </aside>
     </div>
 
     <div class="editor-statusbar">
       <span>{{ translatedTotal }} / {{ sentenceTotal }} 句已翻译</span>
-      <span>{{ session.saving ? "正在保存" : session.dirty ? "有未保存更改" : "所有更改已保存" }}</span>
+      <span>{{
+        session.saving ? "正在保存" : session.dirty ? "有未保存更改" : "所有更改已保存"
+      }}</span>
       <button type="button" @click="panelOpen = !panelOpen">
         {{ session.issues.length ? `${session.issues.length} 个校验提示` : "校验通过" }}
       </button>
@@ -302,9 +305,19 @@ const bodyEl = ref<HTMLElement | null>(null);
   background: var(--r-bar-bg);
   font: 9px var(--font-label);
 }
-.editor-statusbar span:nth-child(2) { margin-left: auto; }
-.editor-statusbar button { border: 0; padding: 0; color: var(--r-text-faint); background: transparent; cursor: pointer; }
-.editor-statusbar button:hover { color: var(--r-accent); }
+.editor-statusbar span:nth-child(2) {
+  margin-left: auto;
+}
+.editor-statusbar button {
+  border: 0;
+  padding: 0;
+  color: var(--r-text-faint);
+  background: transparent;
+  cursor: pointer;
+}
+.editor-statusbar button:hover {
+  color: var(--r-accent);
+}
 .translate-body.has-glossary {
   grid-template-columns: 280px 1fr;
 }
@@ -364,11 +377,29 @@ const bodyEl = ref<HTMLElement | null>(null);
   .translate-body,
   .translate-body.has-glossary,
   .translate-body.has-right,
-  .translate-body.has-glossary.has-right { display: block; }
-  .ts-main { width: 100%; height: 100%; }
+  .translate-body.has-glossary.has-right {
+    display: block;
+  }
+  .ts-main {
+    width: 100%;
+    height: 100%;
+  }
   .ts-glossary,
-  .ts-right { position: absolute; z-index: 5; top: 0; bottom: 0; box-shadow: var(--shadow-md); }
-  .ts-glossary { left: 0; width: min(300px, 44vw); background: var(--r-panel-bg); }
-  .ts-right { right: 0; width: min(340px, 46vw); }
+  .ts-right {
+    position: absolute;
+    z-index: 5;
+    top: 0;
+    bottom: 0;
+    box-shadow: var(--shadow-md);
+  }
+  .ts-glossary {
+    left: 0;
+    width: min(300px, 44vw);
+    background: var(--r-panel-bg);
+  }
+  .ts-right {
+    right: 0;
+    width: min(340px, 46vw);
+  }
 }
 </style>

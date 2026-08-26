@@ -6,6 +6,7 @@ describe("application shell navigation", () => {
     expect(resolveActiveNav("reader")).toBe("library");
     expect(resolveActiveNav("translate")).toBe("projects");
     expect(resolveActiveNav("settings")).toBe("settings");
+    expect(resolveActiveNav("about")).toBe("about");
     expect(resolveActiveNav("missing")).toBe("");
   });
 

@@ -48,10 +48,15 @@ const routes: RouteRecordRaw[] = [
     meta: { activeNav: "settings" },
     component: () => import("../features/settings/SettingsView.vue"),
   },
+  {
+    path: "/about",
+    name: "about",
+    meta: { activeNav: "about" },
+    component: () => import("../features/about/AboutView.vue"),
+  },
 ];
 
 export const router = createRouter({
   history: createWebHistory(),
   routes,
 });
-
