@@ -1,40 +1,52 @@
+export type SourceCategoryKey = "lexicon" | "tokenizer";
+
+export interface SourceCategory {
+  key: SourceCategoryKey;
+  title: string;
+  description: string;
+}
+
 export interface AboutSource {
+  id: string;
+  category: SourceCategoryKey;
+  language: string;
   name: string;
   detail: string;
   url: string;
 }
 
-/**
- * 应用使用的外部资源与许可证说明集中在这里，页面只负责呈现。
- * 这样修改来源链接时不会把内容数据和路由/交互逻辑混在一起。
- */
+export const ABOUT_CATEGORIES: SourceCategory[] = [
+  {
+    key: "lexicon",
+    title: "词典与释义资源 (Lexicons)",
+    description: "提供离线查词、多语言释义与词形原形映射支持。",
+  },
+  {
+    key: "tokenizer",
+    title: "分词器与形态素分析 (Tokenizers)",
+    description: "提供断词、假名注音生成与语法词性标注支持。",
+  },
+];
+
 export const ABOUT_SOURCES: AboutSource[] = [
   {
+    id: "jmdict",
+    category: "lexicon",
+    language: "日语",
     name: "JMdict",
-    detail: "日语词形、读音与多语言释义，Electronic Dictionary Research and Development Group。",
+    detail:
+      "日语词形、读音与多语言释义，Electronic Dictionary Research and Development Group (EDRDG)。",
     url: "https://www.edrdg.org/jmdict/j_jmdict.html",
   },
   {
+    id: "ipadic",
+    category: "tokenizer",
+    language: "日语",
     name: "IPAdic / MeCab",
-    detail: "日语分词所用的形态素词典与分析器资源。",
+    detail: "日语形态素分析、分词与假名读音标注核心词典。",
     url: "https://taku910.github.io/mecab/",
-  },
-  {
-    name: "Plus Jakarta Sans",
-    detail: "应用界面字体，SIL Open Font License 1.1。",
-    url: "https://fonts.google.com/specimen/Plus+Jakarta+Sans",
-  },
-  {
-    name: "Source Serif 4",
-    detail: "阅读正文衬线字体，SIL Open Font License 1.1。",
-    url: "https://fonts.google.com/specimen/Source+Serif+4",
-  },
-  {
-    name: "Inter",
-    detail: "标签与数字字体，SIL Open Font License 1.1。",
-    url: "https://fonts.google.com/specimen/Inter",
   },
 ];
 
 export const ABOUT_LICENSE_NOTE =
-  "随应用打包的字体许可证位于 src/assets/fonts。词典数据版权归各自项目与贡献者所有。";
+  "本应用内置字体基于 SIL Open Font License 1.1 授权（Plus Jakarta Sans、Source Serif 4、Inter）。词典与分词数据版权归各自开源项目与贡献者所有。";

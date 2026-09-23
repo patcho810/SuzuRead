@@ -84,8 +84,9 @@ onMounted(refresh);
 <template>
   <div class="library-view route-view">
     <header class="library-head">
-      <div>
+      <div class="library-head__info">
         <h1 class="view-title">我的书架</h1>
+        <p class="view-description">管理并沉浸阅读导入的双语书籍与长篇作品</p>
       </div>
       <button
         class="surface-button surface-button--primary import-button"
@@ -93,59 +94,79 @@ onMounted(refresh);
         :disabled="importing"
         @click="onImport"
       >
-        <Upload :size="17" />{{ importing ? "正在导入" : "导入书籍" }}
+        <Upload :size="16" />
+        <span>{{ importing ? "正在导入..." : "导入书籍" }}</span>
       </button>
     </header>
 
     <div class="library-toolbar">
-      <NInput
-        v-model:value="search"
-        clearable
-        class="library-search"
-        placeholder="搜索书名或作者"
-        aria-label="搜索书架"
-      >
-        <template #prefix><Search :size="17" /></template>
-      </NInput>
-      <span class="library-count">{{ filtered.length }} 本书</span>
-      <div class="view-switch" aria-label="显示方式">
-        <button
-          type="button"
-          aria-label="网格视图"
-          :aria-pressed="view === 'grid'"
-          @click="view = 'grid'"
+      <div class="search-wrapper">
+        <NInput
+          v-model:value="search"
+          clearable
+          class="library-search"
+          placeholder="搜索书名、作者..."
+          aria-label="搜索书架"
         >
-          <Grid2X2 :size="17" />
-        </button>
-        <button
-          type="button"
-          aria-label="列表视图"
-          :aria-pressed="view === 'list'"
-          @click="view = 'list'"
-        >
-          <List :size="18" />
-        </button>
+          <template #prefix><Search :size="16" class="search-icon" /></template>
+        </NInput>
+      </div>
+      <div class="toolbar-right">
+        <span class="library-count">共 {{ filtered.length }} 本书</span>
+        <div class="view-switch" aria-label="显示方式">
+          <button
+            type="button"
+            title="网格视图"
+            aria-label="网格视图"
+            :class="{ active: view === 'grid' }"
+            @click="view = 'grid'"
+          >
+            <Grid2X2 :size="16" />
+          </button>
+          <button
+            type="button"
+            title="列表视图"
+            aria-label="列表视图"
+            :class="{ active: view === 'list' }"
+            @click="view = 'list'"
+          >
+            <List :size="16" />
+          </button>
+        </div>
       </div>
     </div>
 
     <div v-if="loading" class="book-grid" aria-label="正在加载书架">
-      <div v-for="index in 5" :key="index" class="book-skeleton">
+      <div v-for="index in 6" :key="index" class="book-skeleton">
         <NSkeleton class="book-skeleton__cover" />
-        <NSkeleton text style="width: 82%" />
-        <NSkeleton text style="width: 55%" />
+        <NSkeleton text style="width: 82%; margin-top: 8px" />
+        <NSkeleton text style="width: 50%; margin-top: 4px" />
       </div>
     </div>
 
     <section v-else-if="packages.length === 0" class="empty-library">
-      <span class="empty-library__icon"><BookOpenText :size="35" /></span>
-      <h2>给书架放入第一本书</h2>
-      <p>导入 .srpkg 阅读包，正文、译文和阅读进度都会保存在本机。</p>
-      <button class="surface-button surface-button--primary" type="button" @click="onImport">
-        <Plus :size="17" />导入书籍
-      </button>
+      <div class="empty-library__card">
+        <div class="empty-library__icon-wrap">
+          <BookOpenText :size="32" />
+        </div>
+        <h2>书架空空如也</h2>
+        <p>导入 .srpkg 双语阅读包，书籍正文、翻译和阅读笔记将完整保存在本机。</p>
+        <button
+          class="surface-button surface-button--primary empty-import-btn"
+          type="button"
+          @click="onImport"
+        >
+          <Plus :size="16" />
+          <span>导入第一本书</span>
+        </button>
+      </div>
     </section>
 
-    <NEmpty v-else-if="filtered.length === 0" description="没有匹配的书籍" class="search-empty" />
+    <NEmpty
+      v-else-if="filtered.length === 0"
+      description="没有找到匹配的书籍"
+      class="search-empty"
+    />
 
     <div v-else :class="view === 'grid' ? 'book-grid' : 'book-list'">
       <BookCard
@@ -158,9 +179,11 @@ onMounted(refresh);
         @delete="onDelete(pkg)"
       />
       <button v-if="view === 'grid'" class="add-book-card" type="button" @click="onImport">
-        <Plus :size="25" />
-        <strong>添加书籍</strong>
-        <span>导入新的 .srpkg 内容</span>
+        <div class="add-book-card__icon">
+          <Plus :size="22" />
+        </div>
+        <strong>导入新书籍</strong>
+        <span>支持 .srpkg 格式</span>
       </button>
     </div>
   </div>
@@ -171,140 +194,215 @@ onMounted(refresh);
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
-  gap: 24px;
+  gap: 20px;
 }
+
+.library-head__info {
+  flex: 1;
+}
+
 .import-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  white-space: nowrap;
+  flex-shrink: 0;
 }
+
 .library-toolbar {
-  min-height: 64px;
   display: flex;
   align-items: center;
-  gap: 12px;
-  margin: 28px 0 24px;
-  border-top: 1px solid var(--border);
+  justify-content: space-between;
+  gap: 16px;
+  margin: 24px 0 28px;
+  padding-bottom: 16px;
   border-bottom: 1px solid var(--border);
 }
-.library-search {
-  width: min(380px, 52vw);
+
+.search-wrapper {
+  flex: 1;
+  max-width: 360px;
 }
-.library-count {
-  margin-left: auto;
+
+.search-icon {
   color: var(--text-faint);
-  font: 12px var(--font-label);
 }
+
+.toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.library-count {
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
 .view-switch {
   display: flex;
-  border: 1px solid var(--border);
+  background: var(--surface-muted);
+  padding: 3px;
   border-radius: var(--radius-sm);
-  overflow: hidden;
+  border: 1px solid var(--border);
 }
+
 .view-switch button {
-  width: 35px;
-  height: 32px;
+  width: 32px;
+  height: 28px;
   display: grid;
   place-items: center;
   border: 0;
+  border-radius: 6px;
   color: var(--text-muted);
-  background: var(--surface-raised);
+  background: transparent;
   cursor: pointer;
+  transition: all var(--transition-base);
 }
-.view-switch button + button {
-  border-left: 1px solid var(--border);
+
+.view-switch button:hover {
+  color: var(--text);
 }
-.view-switch button[aria-pressed="true"] {
+
+.view-switch button.active {
   color: var(--accent);
-  background: var(--accent-soft);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
 }
+
 .book-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(154px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
   gap: 32px 24px;
 }
+
 .book-list {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 8px;
 }
+
 .book-skeleton {
   min-width: 0;
 }
+
 .book-skeleton__cover {
-  aspect-ratio: 0.7;
-  margin-bottom: 12px;
+  aspect-ratio: 0.72;
   border-radius: var(--radius-md);
 }
+
 .add-book-card {
-  min-height: 260px;
+  aspect-ratio: 0.72;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  border: 1px dashed var(--border-strong);
+  border: 1.5px dashed var(--border-strong);
   border-radius: var(--radius-md);
   color: var(--text-muted);
   background: transparent;
   cursor: pointer;
+  transition: all var(--transition-base);
 }
+
+.add-book-card__icon {
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--surface-muted);
+  color: var(--text-muted);
+  transition: all var(--transition-base);
+}
+
 .add-book-card:hover {
   border-color: var(--accent);
-  color: var(--accent);
   background: var(--accent-soft);
 }
-.add-book-card strong {
-  color: currentColor;
-  font-size: 13px;
+
+.add-book-card:hover .add-book-card__icon {
+  background: var(--accent);
+  color: #ffffff;
+  transform: scale(1.08);
 }
+
+.add-book-card strong {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
 .add-book-card span {
   font-size: 11px;
+  color: var(--text-faint);
 }
+
 .empty-library {
-  min-height: 350px;
+  padding: 60px 0;
   display: grid;
-  justify-items: center;
-  align-content: center;
-  text-align: center;
+  place-items: center;
 }
-.empty-library__icon {
-  width: 70px;
-  height: 70px;
+
+.empty-library__card {
+  max-width: 420px;
+  padding: 40px 32px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+}
+
+.empty-library__icon-wrap {
+  width: 64px;
+  height: 64px;
   display: grid;
   place-items: center;
   border-radius: 50%;
   color: var(--accent);
   background: var(--accent-soft);
+  margin-bottom: 18px;
 }
+
 .empty-library h2 {
-  margin: 18px 0 7px;
-  font-size: 20px;
+  margin: 0 0 8px;
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--text);
 }
+
 .empty-library p {
-  max-width: 46ch;
-  margin: 0 0 20px;
+  margin: 0 0 24px;
   color: var(--text-muted);
-  line-height: 1.65;
+  font-size: 13px;
+  line-height: 1.6;
 }
-.empty-library button {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
+
+.empty-import-btn {
+  padding: 0 20px;
+  height: 38px;
 }
+
 .search-empty {
   padding: 80px 0;
 }
+
 @media (max-width: 760px) {
   .library-head {
+    flex-direction: column;
     align-items: flex-start;
   }
-  .book-grid {
-    grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
-    gap: 24px 18px;
+  .library-toolbar {
+    flex-direction: column;
+    align-items: stretch;
   }
-  .library-count {
-    display: none;
+  .search-wrapper {
+    max-width: 100%;
+  }
+  .book-grid {
+    grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
+    gap: 20px 16px;
   }
 }
 </style>

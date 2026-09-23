@@ -131,120 +131,158 @@ defineExpose({ commitActive, selectSentence });
   width: 100%;
   min-width: 0;
 }
+
 .canvas-head {
   position: sticky;
   z-index: 2;
   top: 0;
-  height: 40px;
+  height: 42px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   border-bottom: 1px solid var(--r-border);
-  color: var(--r-text-faint);
+  color: var(--r-text-dim);
   background: var(--r-bar-bg);
-  font: 10px var(--font-label);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  font: 11px var(--font-label);
+  font-weight: 600;
+  letter-spacing: 0.06em;
 }
+
 .canvas-head span {
   display: flex;
   align-items: center;
-  padding: 0 22px;
+  padding: 0 24px;
 }
+
 .canvas-head span + span {
   border-left: 1px solid var(--r-border);
 }
+
 .sentence-row {
   min-width: 0;
-  min-height: 116px;
+  min-height: 110px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   border-bottom: 1px solid var(--r-border);
-  scroll-margin: 105px;
+  scroll-margin: 90px;
+  transition: background var(--transition-base);
 }
+
 .sentence-row--active {
-  background: color-mix(in srgb, var(--r-highlight) 52%, transparent);
+  background: var(--r-highlight);
   box-shadow: inset 3px 0 0 var(--r-accent);
 }
+
 .source-cell,
 .target-cell {
   min-width: 0;
-  padding: 19px 22px;
+  padding: 18px 24px;
 }
+
 .source-cell {
   cursor: text;
 }
+
 .target-cell {
   border-left: 1px solid var(--r-border);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
 }
+
 .sentence-id {
   display: block;
-  margin-bottom: 8px;
+  margin-bottom: 6px;
   color: var(--r-text-faint);
-  font: 9px var(--font-label);
+  font: 10px var(--font-label);
+  font-weight: 600;
 }
+
 .source-cell p {
   margin: 0;
   color: var(--r-text);
   font-family: var(--font-reader);
-  font-size: 17px;
-  font-weight: 540;
-  line-height: 1.85;
+  font-size: 16.5px;
+  font-weight: 500;
+  line-height: 1.8;
 }
+
 .sentence-row--heading .source-cell p {
-  font-size: 20px;
+  font-size: 19px;
   font-weight: 700;
 }
+
 .target-cell textarea {
   width: 100%;
   min-height: 56px;
   resize: vertical;
   border: 1px solid transparent;
-  border-radius: 7px;
-  padding: 8px 9px;
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
   color: var(--r-text);
   background: transparent;
-  font-family: var(--font-reader);
-  font-size: 16px;
-  line-height: 1.75;
+  font-family: var(--font-ui);
+  font-size: 15px;
+  line-height: 1.7;
+  transition: all var(--transition-base);
 }
+
 .target-cell textarea:hover {
   border-color: var(--r-border);
   background: var(--r-input-bg);
 }
+
 .target-cell textarea:focus {
   border-color: var(--r-accent);
   outline: none;
   background: var(--r-input-bg);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--r-accent) 14%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--r-accent) 15%, transparent);
 }
+
 .target-cell textarea::placeholder {
   color: var(--r-text-faint);
 }
+
 .row-status {
-  min-height: 18px;
+  min-height: 20px;
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-top: 4px;
+  gap: 10px;
+  margin-top: 6px;
 }
+
 .row-status span,
 .row-status button {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   border: 0;
-  padding: 0;
+  padding: 2px 6px;
+  border-radius: var(--radius-xs);
   color: var(--r-text-faint);
   background: transparent;
-  font-size: 9px;
+  font-size: 10.5px;
+  font-weight: 500;
 }
+
+.row-status span {
+  color: var(--success);
+  background: color-mix(in srgb, var(--success) 12%, transparent);
+}
+
 .row-status button {
   color: var(--r-accent);
+  background: var(--r-chip-bg);
   cursor: pointer;
+  transition: all var(--transition-base);
 }
+
 .row-status button.active {
   color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
 }
+
 .tc-image {
   min-height: 150px;
   display: grid;
@@ -252,11 +290,13 @@ defineExpose({ commitActive, selectSentence });
   border-bottom: 1px solid var(--r-border);
   color: var(--r-text-faint);
   background: var(--r-panel-bg);
+  font-size: 13px;
 }
+
 @media (max-width: 720px) {
   .source-cell,
   .target-cell {
-    padding: 16px;
+    padding: 14px;
   }
   .source-cell p {
     font-size: 15px;

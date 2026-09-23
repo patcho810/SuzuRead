@@ -36,22 +36,34 @@ defineEmits<{ (event: "minimize" | "toggle-maximize" | "close"): void }>();
   display: flex;
   margin-left: auto;
 }
+
 .window-controls button {
-  width: 48px;
+  width: 46px;
+  height: 100%;
   display: grid;
   place-items: center;
   border: 0;
   color: var(--text-muted);
   background: transparent;
   cursor: default;
-  transition: all 0.15s ease;
+  transition: all var(--transition-base);
 }
+
 .window-controls button:hover {
   color: var(--text);
   background: var(--surface-muted);
 }
+
+.window-controls button:active {
+  transform: scale(0.92);
+}
+
 .window-controls .window-close:hover {
-  color: #fff;
-  background: #e81123;
+  color: #ffffff;
+  background: #ef4444;
+}
+
+.window-controls .window-close:active {
+  background: #dc2626;
 }
 </style>

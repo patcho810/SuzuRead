@@ -29,22 +29,27 @@ function submit() {
 <template>
   <section class="ai-chat">
     <header class="panel-title">
-      <div>
-        <strong>AI 提问</strong>
-        <span>句子解释与自由提问</span>
+      <div class="panel-title__info">
+        <div class="panel-title__badge">
+          <span class="ai-dot" />
+          <strong>AI 伴读与分析</strong>
+        </div>
+        <span class="panel-title__sub">语法拆解、词义辨析与自由问答</span>
       </div>
-      <button type="button" aria-label="关闭 AI 面板" @click="emit('close')">
+      <button type="button" aria-label="关闭 AI 面板" class="close-btn" @click="emit('close')">
         <X :size="16" />
       </button>
     </header>
     <div class="chat-stream">
       <div v-for="item in messages" :key="item.id" class="bubble" :class="`bubble--${item.role}`">
-        {{ item.text }}
+        <div class="bubble-content">{{ item.text }}</div>
       </div>
     </div>
     <form class="ask-box" @submit.prevent="submit">
-      <input v-model="draft" placeholder="针对这段提问..." />
-      <button type="submit" aria-label="发送问题">→</button>
+      <input v-model="draft" placeholder="输入问题，按回车发送..." />
+      <button type="submit" aria-label="发送问题" :disabled="!draft.trim()">
+        <span>↑</span>
+      </button>
     </form>
   </section>
 </template>
@@ -52,7 +57,7 @@ function submit() {
 <style scoped>
 .ai-chat {
   min-height: 0;
-  padding: 18px;
+  padding: 16px;
   display: flex;
   flex-direction: column;
 }
@@ -62,44 +67,58 @@ function submit() {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 14px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--r-border);
+  margin-bottom: 12px;
 }
 
-.panel-title div {
+.panel-title__info {
   display: flex;
-  min-width: 0;
   flex-direction: column;
   gap: 2px;
 }
 
-.panel-title strong {
-  color: var(--r-text, #f3f1ea);
-  font-size: 14px;
+.panel-title__badge {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
-.panel-title span {
-  color: var(--r-text-faint, #9f9d96);
+.ai-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--r-accent);
+  box-shadow: 0 0 8px var(--r-accent);
+}
+
+.panel-title strong {
+  color: var(--r-text);
+  font-size: 13.5px;
+  font-weight: 650;
+}
+
+.panel-title__sub {
+  color: var(--r-text-faint);
   font-size: 11px;
 }
 
-.panel-title button {
+.close-btn {
   display: grid;
-  width: 30px;
-  height: 30px;
-  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
   place-items: center;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  color: var(--r-text-faint, #9f9d96);
+  border: 0;
+  border-radius: var(--radius-xs);
+  color: var(--r-text-faint);
   background: transparent;
   cursor: pointer;
+  transition: all var(--transition-base);
 }
 
-.panel-title button:hover,
-.panel-title button:focus-visible {
-  border-color: var(--r-border, #30332f);
-  color: var(--r-text, #f3f1ea);
-  outline: none;
+.close-btn:hover {
+  color: var(--r-text);
+  background: var(--r-bubble-user-bg);
 }
 
 .chat-stream {
@@ -108,65 +127,86 @@ function submit() {
   overflow: auto;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding-right: 2px;
+  gap: 12px;
+  padding: 4px 2px;
 }
 
 .bubble {
-  max-width: 88%;
-  border-radius: 13px;
-  padding: 11px 14px;
-  font-size: 15px;
-  line-height: 1.55;
+  max-width: 90%;
+  border-radius: var(--radius-md);
+  padding: 10px 14px;
+  font-size: 13.5px;
+  line-height: 1.6;
+  box-shadow: var(--shadow-sm);
 }
 
 .bubble--user {
   align-self: flex-end;
-  background: var(--r-bubble-user-bg, #2d2d2a);
-  color: var(--r-text, #f3f1ea);
+  background: var(--r-bubble-user-bg);
+  color: var(--r-text);
+  border-bottom-right-radius: var(--radius-xs);
 }
 
 .bubble--assistant {
   align-self: flex-start;
-  background: var(--r-bubble-ai-bg, #251b5b);
-  color: var(--r-bubble-ai-text, #d8d0ff);
+  background: var(--r-bubble-ai-bg);
+  color: var(--r-bubble-ai-text);
+  border-bottom-left-radius: var(--radius-xs);
+  border: 1px solid var(--r-border);
+}
+
+.bubble-content {
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 .ask-box {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 42px;
+  grid-template-columns: minmax(0, 1fr) 36px;
   gap: 8px;
   margin-top: 12px;
 }
 
-.ask-box input,
-.ask-box button {
-  border: 1px solid var(--r-input-border, #505148);
-  color: var(--r-text, #f3f1ea);
-  background: var(--r-input-bg, #262824);
-}
-
 .ask-box input {
   min-width: 0;
-  height: 40px;
-  border-radius: 8px;
+  height: 38px;
+  border: 1px solid var(--r-input-border);
+  border-radius: var(--radius-sm);
   padding: 0 12px;
-  font-size: 14px;
+  font-size: 13px;
+  color: var(--r-text);
+  background: var(--r-input-bg);
+  transition: border-color var(--transition-base);
 }
 
 .ask-box input:focus {
-  border-color: var(--r-accent, #8577e8);
+  border-color: var(--r-accent);
   outline: none;
 }
 
 .ask-box button {
-  border-radius: 10px;
-  font-size: 20px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--r-accent);
+  color: #ffffff;
+  font-size: 16px;
+  font-weight: 700;
   cursor: pointer;
+  transition: all var(--transition-base);
 }
 
-.ask-box button:active,
-.panel-title button:active {
-  transform: translateY(1px);
+.ask-box button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.ask-box button:not(:disabled):hover {
+  filter: brightness(1.1);
+}
+
+.ask-box button:not(:disabled):active {
+  transform: scale(0.95);
 }
 </style>

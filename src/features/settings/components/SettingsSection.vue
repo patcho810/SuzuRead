@@ -51,16 +51,28 @@ function toggle() {
 <style scoped>
 .settings-section {
   scroll-margin-top: 22px;
-  border-top: 1px solid var(--n-border-color, #d8d8d2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  margin-bottom: 16px;
+  overflow: hidden;
+  transition:
+    border-color var(--transition-base),
+    box-shadow var(--transition-base);
+}
+
+.settings-section:hover {
+  border-color: var(--border-strong);
 }
 
 .section-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 24px;
-  min-height: 76px;
-  padding: 18px 2px;
+  gap: 20px;
+  min-height: 72px;
+  padding: 16px 20px;
 }
 
 .section-toggle {
@@ -70,10 +82,11 @@ function toggle() {
   gap: 10px;
   border: 0;
   padding: 0;
-  color: inherit;
+  color: var(--text);
   background: transparent;
   text-align: left;
   cursor: pointer;
+  transition: color var(--transition-base);
 }
 
 .section-toggle:hover {
@@ -85,8 +98,8 @@ function toggle() {
   color: var(--text-faint);
   transform: rotate(-90deg);
   transition:
-    transform 160ms ease,
-    color 160ms ease;
+    transform var(--transition-base),
+    color var(--transition-base);
 }
 
 .section-chevron.open {
@@ -96,19 +109,23 @@ function toggle() {
 
 h2 {
   margin: 0;
-  font-size: 16px;
+  font-size: 15.5px;
   font-weight: 650;
-  letter-spacing: 0;
+  color: var(--text);
 }
 
 p {
   margin: 4px 0 0 28px;
-  color: var(--n-text-color-3, #777);
-  font-size: 13px;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  line-height: 1.5;
 }
 
 .section-content {
   min-width: 0;
+  padding: 0 20px 20px 20px;
+  border-top: 1px solid var(--border);
+  padding-top: 20px;
 }
 
 @media (max-width: 560px) {

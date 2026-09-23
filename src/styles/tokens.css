@@ -27,9 +27,10 @@
   --font-ui: "Plus Jakarta Sans", "Noto Sans SC", "Microsoft YaHei UI", system-ui, sans-serif;
   --font-reader: "Source Serif 4", "Noto Serif CJK JP", "Yu Mincho", "Hiragino Mincho ProN", serif;
   --font-label: "Inter", "Noto Sans SC", system-ui, sans-serif;
-  --accent: #ff8c00;
-  --accent-hover: #e07b00;
-  --accent-soft: #fff3e0;
+  --accent: #e96821;
+  --accent-hover: #d35400;
+  --accent-pressed: #ba4a00;
+  --accent-soft: rgba(233, 104, 33, 0.12);
   --bg: #f9f7f2;
   --surface: #ffffff;
   --surface-raised: #ffffff;
@@ -38,17 +39,26 @@
   --text: #5d4037;
   --text-muted: #8d6e63;
   --text-faint: #bcaaa4;
-  --border: #e8e0d5;
-  --border-strong: #d7ccc8;
+  --border: rgba(93, 64, 55, 0.12);
+  --border-strong: rgba(93, 64, 55, 0.22);
   --danger: #d32f2f;
   --success: #388e3c;
-  --shadow-sm: 0 2px 8px rgba(93, 64, 55, 0.06);
-  --shadow-md: 0 8px 24px rgba(93, 64, 55, 0.12);
+  --shadow-sm: 0 1px 3px 0 rgba(93, 64, 55, 0.06);
+  --shadow-md: 0 4px 14px -2px rgba(93, 64, 55, 0.09), 0 2px 6px -2px rgba(93, 64, 55, 0.04);
+  --shadow-lg: 0 12px 26px -4px rgba(93, 64, 55, 0.13), 0 4px 10px -2px rgba(93, 64, 55, 0.06);
+  --shadow-float: 0 20px 36px -8px rgba(93, 64, 55, 0.2), 0 8px 18px -4px rgba(93, 64, 55, 0.08);
+  --glass-bg: rgba(249, 247, 242, 0.85);
+  --glass-border: rgba(93, 64, 55, 0.1);
+  --glass-blur: blur(16px);
+  --radius-xs: 4px;
   --radius-sm: 8px;
   --radius-md: 12px;
-  --radius-lg: 16px;
-  --titlebar-height: 56px;
-  --rail-width: 80px;
+  --radius-lg: 18px;
+  --radius-full: 9999px;
+  --transition-base: 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+  --transition-smooth: 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+  --titlebar-height: 54px;
+  --rail-width: 64px;
   --z-titlebar: 40;
   --z-menu: 60;
   --z-popover: 80;
@@ -56,23 +66,29 @@
 
 [data-theme="dark"] {
   color-scheme: dark;
-  --accent: #f97316;
+  --accent: #f1813d;
   --accent-hover: #fdba74;
-  --accent-soft: #332219;
-  --bg: #131417;
-  --surface: #1c1e23;
-  --surface-raised: #242730;
-  --surface-muted: #2c303a;
-  --paper: #181a1f;
-  --text: #f3f4f6;
-  --text-muted: #9ca3af;
-  --text-faint: #6b7280;
-  --border: #2d313a;
-  --border-strong: #3f4452;
+  --accent-pressed: #ea580c;
+  --accent-soft: rgba(241, 129, 61, 0.16);
+  --bg: #1b1714;
+  --surface: #241e1a;
+  --surface-raised: #2c241f;
+  --surface-muted: #352d26;
+  --paper: #1e1915;
+  --text: #f2e9df;
+  --text-muted: #c3b5a8;
+  --text-faint: #948579;
+  --border: rgba(242, 233, 223, 0.1);
+  --border-strong: rgba(242, 233, 223, 0.18);
   --danger: #f87171;
   --success: #4ade80;
-  --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.4);
-  --shadow-md: 0 16px 40px rgba(0, 0, 0, 0.6);
+  --shadow-sm: 0 1px 3px 0 rgba(0, 0, 0, 0.4);
+  --shadow-md: 0 4px 16px -2px rgba(0, 0, 0, 0.5), 0 2px 6px -2px rgba(0, 0, 0, 0.3);
+  --shadow-lg: 0 12px 28px -4px rgba(0, 0, 0, 0.6), 0 4px 12px -2px rgba(0, 0, 0, 0.4);
+  --shadow-float: 0 20px 40px -8px rgba(0, 0, 0, 0.7), 0 8px 20px -4px rgba(0, 0, 0, 0.5);
+  --glass-bg: rgba(36, 30, 26, 0.85);
+  --glass-border: rgba(242, 233, 223, 0.1);
+  --glass-blur: blur(16px);
 }
 
 * {
@@ -151,18 +167,27 @@ button {
 }
 
 .surface-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   min-height: 36px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  padding: 0 13px;
+  padding: 0 14px;
   color: var(--text);
-  background: var(--surface-raised);
+  background: var(--surface);
+  font-weight: 550;
+  font-size: 13px;
   cursor: pointer;
+  box-shadow: var(--shadow-sm);
+  transition: all var(--transition-base);
 }
 
 .surface-button:hover {
   border-color: var(--border-strong);
-  background: var(--surface);
+  background: var(--surface-muted);
+  color: var(--text);
 }
 
 .surface-button:active {
@@ -171,15 +196,23 @@ button {
 
 .surface-button--primary {
   border-color: var(--accent);
-  color: #fff8f2;
+  color: #ffffff;
   background: var(--accent);
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 30%, transparent);
 }
 
 .surface-button--primary:hover {
   border-color: var(--accent-hover);
   background: var(--accent-hover);
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--accent) 40%, transparent);
 }
 
+.glass-panel {
+  background: var(--glass-bg);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-border);
+}
 @media (max-width: 760px) {
   .route-view {
     padding: 24px 20px 40px;

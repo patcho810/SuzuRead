@@ -108,44 +108,62 @@ onBeforeUnmount(() => {
 <style scoped>
 .menus {
   display: flex;
-  align-items: stretch;
-  padding-left: 8px;
+  align-items: center;
+  padding-left: 10px;
+  gap: 4px;
 }
+
 .app-menu {
   position: relative;
   display: flex;
   align-items: center;
-  margin-right: 4px;
 }
+
 .app-menu > button {
   display: flex;
   align-items: center;
   border: 0;
-  border-radius: 6px;
-  padding: 6px 12px;
-  color: var(--text);
+  border-radius: var(--radius-sm);
+  padding: 5px 11px;
+  color: var(--text-muted);
   background: transparent;
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
-  transition: background 0.15s ease;
+  transition: all var(--transition-base);
 }
+
 .app-menu > button:hover,
 .app-menu > button[aria-expanded="true"] {
+  color: var(--text);
   background: var(--surface-muted);
 }
+
 .menu-popover {
   position: absolute;
   z-index: var(--z-menu);
-  top: calc(100% - 4px);
+  top: calc(100% + 4px);
   left: 0;
   min-width: 220px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   padding: 6px;
   background: var(--surface-raised);
-  box-shadow: var(--shadow-md);
+  box-shadow: var(--shadow-lg);
+  animation: menu-appear 0.15s cubic-bezier(0.16, 1, 0.3, 1);
 }
+
+@keyframes menu-appear {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
 .menu-popover button {
   width: 100%;
   min-height: 32px;
@@ -153,29 +171,33 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 10px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   padding: 6px 12px;
   color: var(--text);
   background: transparent;
   text-align: left;
   font-size: 13px;
+  font-weight: 500;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: all var(--transition-base);
 }
+
 .menu-popover button:hover,
 .menu-popover button:focus-visible {
   background: var(--accent-soft);
   color: var(--accent);
   outline: none;
 }
+
 .menu-popover button span {
   margin-left: auto;
   color: var(--text-faint);
-  font: 12px var(--font-label);
+  font: 11.5px var(--font-label);
 }
+
 .menu-separator {
   height: 1px;
-  margin: 6px 8px;
+  margin: 5px 6px;
   background: var(--border);
 }
 </style>

@@ -35,7 +35,10 @@ export function createNaiveOverrides(palette: ThemePalette): GlobalThemeOverride
     },
     Button: {
       borderRadiusMedium: "8px",
-      fontWeight: "650",
+      borderRadiusSmall: "6px",
+      borderRadiusLarge: "10px",
+      fontWeight: "550",
+      textColorPrimary: "#ffffff",
     },
     Card: {
       borderRadius: "12px",
@@ -65,9 +68,10 @@ export function createNaiveOverrides(palette: ThemePalette): GlobalThemeOverride
     },
     Tag: {
       borderRadius: "6px",
+      fontWeight: "500",
     },
     Tooltip: {
-      borderRadius: "7px",
+      borderRadius: "8px",
     },
   };
 }

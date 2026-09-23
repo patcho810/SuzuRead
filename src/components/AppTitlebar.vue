@@ -32,8 +32,8 @@ function onDragDoubleClick(event: MouseEvent) {
 
 <template>
   <header class="titlebar" data-tauri-drag-region @dblclick="onDragDoubleClick">
-    <div class="titlebar-brand" data-tauri-drag-region>
-      <BrandLogo :size="24" label />
+    <div class="titlebar-brand" data-tauri-drag-region title="SuzuRead">
+      <BrandLogo :size="22" />
     </div>
     <AppMenuBar
       :theme="settings.theme"
@@ -60,15 +60,17 @@ function onDragDoubleClick(event: MouseEvent) {
   align-items: stretch;
   color: var(--text);
   background: var(--surface);
+  border-bottom: 1px solid var(--border);
   user-select: none;
 }
 
 .titlebar-brand {
+  width: var(--rail-width);
   display: flex;
   align-items: center;
-  padding: 0 16px;
-  font-weight: 700;
-  font-size: 15px;
+  justify-content: center;
+  border-right: 1px solid var(--border);
+  flex-shrink: 0;
 }
 
 .drag-fill {
@@ -76,9 +78,6 @@ function onDragDoubleClick(event: MouseEvent) {
 }
 
 @media (max-width: 620px) {
-  .titlebar-brand {
-    padding-left: 12px;
-  }
   .titlebar-brand :deep(strong) {
     display: none;
   }

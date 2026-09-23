@@ -5,7 +5,7 @@ import type { ThemePalette } from "./types";
  */
 export const lightThemePalette: ThemePalette = {
   id: "light",
-  name: "浅色 (Suzu Light)",
+  name: "浅色 (Suzu Light - 古籍暖纸)",
   isDark: false,
   colors: {
     bg: "#F9F7F2",
@@ -16,39 +16,39 @@ export const lightThemePalette: ThemePalette = {
     text: "#5D4037",
     textMuted: "#8D6E63",
     textFaint: "#BCAAA4",
-    border: "#E8E0D5",
-    borderStrong: "#D7CCC8",
-    accent: "#FF8C00",
-    accentHover: "#E07B00",
-    accentPressed: "#C76500",
-    accentSoft: "#FFF3E0",
+    border: "rgba(93, 64, 55, 0.12)",
+    borderStrong: "rgba(93, 64, 55, 0.22)",
+    accent: "#E96821",
+    accentHover: "#D35400",
+    accentPressed: "#BA4A00",
+    accentSoft: "rgba(233, 104, 33, 0.12)",
     danger: "#D32F2F",
     success: "#388E3C",
   },
 };
 
 /**
- * 预设深色主题 (Suzu Dark - 现代暗夜深邃风)
+ * 预设深色主题 (Suzu Dark - 深檀夜读)
  */
 export const darkThemePalette: ThemePalette = {
   id: "dark",
-  name: "深色 (Suzu Dark)",
+  name: "深色 (Suzu Dark - 深檀夜读)",
   isDark: true,
   colors: {
-    bg: "#131417",
-    surface: "#1C1E23",
-    surfaceRaised: "#242730",
-    surfaceMuted: "#2C303A",
-    paper: "#181A1F",
-    text: "#F3F4F6",
-    textMuted: "#9CA3AF",
-    textFaint: "#6B7280",
-    border: "#2D313A",
-    borderStrong: "#3F4452",
-    accent: "#F97316",
+    bg: "#1B1714",
+    surface: "#241E1A",
+    surfaceRaised: "#2C241F",
+    surfaceMuted: "#352D26",
+    paper: "#1E1915",
+    text: "#F2E9DF",
+    textMuted: "#C3B5A8",
+    textFaint: "#948579",
+    border: "rgba(242, 233, 223, 0.10)",
+    borderStrong: "rgba(242, 233, 223, 0.18)",
+    accent: "#F1813D",
     accentHover: "#FDBA74",
     accentPressed: "#EA580C",
-    accentSoft: "#332219",
+    accentSoft: "rgba(241, 129, 61, 0.16)",
     danger: "#F87171",
     success: "#4ADE80",
   },
