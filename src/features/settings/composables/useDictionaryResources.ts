@@ -130,6 +130,7 @@ export function useDictionaryResources(api: DictionaryResourcesApi = defaultApi)
     initialize,
     dispose,
     refresh,
+    reload,
     install,
     cancel,
     remove,

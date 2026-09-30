@@ -1,9 +1,17 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onMounted, onBeforeUnmount, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { BookOpenText, Grid2X2, List, Plus, Search, Upload } from "@lucide/vue";
-import { NEmpty, NInput, NSkeleton, useMessage } from "naive-ui";
-import { importPackage, listPackages, deletePackage, type PackageRecord } from "../../api/package";
+import { NEmpty, NInput, NSelect, NSkeleton, useMessage } from "naive-ui";
+import { deletePackage, type PackageRecord } from "../../api/package";
+import {
+  listBooks,
+  prepareBookImport,
+  cancelBookImport,
+  type ImportPreview,
+  type BookRecord,
+} from "../../api/books";
+import ImportBookDialog from "./components/ImportBookDialog.vue";
 import { useAppCommandsStore } from "../../stores/appCommands";
 import BookCard from "./components/BookCard.vue";
 
@@ -13,21 +21,25 @@ const commands = useAppCommandsStore();
 const packages = ref<PackageRecord[]>([]);
 const loading = ref(false);
 const importing = ref(false);
+const preview = ref<ImportPreview | null>(null);
+const language = ref<string | null>(null);
+let disposed = false;
 const search = ref("");
 const view = ref<"grid" | "list">("grid");
 
 const filtered = computed(() => {
   const query = search.value.trim().toLocaleLowerCase();
-  if (!query) return packages.value;
-  return packages.value.filter((item) =>
-    [item.title, ...item.authors].some((value) => value.toLocaleLowerCase().includes(query)),
+  return packages.value.filter(
+    (item) =>
+      (!language.value || item.source_lang.split(/[-_]/)[0].toLowerCase() === language.value) &&
+      [item.title, ...item.authors].some((value) => value.toLocaleLowerCase().includes(query)),
   );
 });
 
 async function refresh() {
   loading.value = true;
   try {
-    packages.value = await listPackages();
+    packages.value = await listBooks();
   } catch (error) {
     message.error(`加载书架失败：${String(error)}`);
   } finally {
@@ -36,23 +48,40 @@ async function refresh() {
 }
 
 async function onImport() {
-  if (importing.value) return;
+  if (importing.value || preview.value) return;
   importing.value = true;
   try {
-    const result = await importPackage();
+    const result = await prepareBookImport();
     if (!result) return;
-    message[result.alreadyExisted ? "info" : "success"](
-      result.alreadyExisted
-        ? `《${result.record.title}》已在书架中`
-        : `已导入《${result.record.title}》`,
-    );
-    await refresh();
+    if (disposed) {
+      await cancelBookImport(result.importId);
+      return;
+    }
+    preview.value = result;
   } catch (error) {
     message.error(`导入失败：${String(error)}`);
   } finally {
     importing.value = false;
   }
 }
+
+function closeImport() {
+  const id = preview.value?.importId;
+  preview.value = null;
+  if (id) void cancelBookImport(id).catch((error) => message.error(String(error)));
+}
+function imported(book: BookRecord, existed: boolean) {
+  preview.value = null;
+  message[existed ? "info" : "success"](
+    existed ? `《${book.title}》已存在，保留原有设置与修订` : `已导入《${book.title}》`,
+  );
+  void refresh();
+}
+onBeforeUnmount(() => {
+  disposed = true;
+  const id = preview.value?.importId;
+  if (id) void cancelBookImport(id).catch(() => {});
+});
 
 function openReader(pkg: PackageRecord) {
   void router.push({ name: "reader", params: { libraryId: pkg.library_id } });
@@ -100,6 +129,16 @@ onMounted(refresh);
     </header>
 
     <div class="library-toolbar">
+      <NSelect
+        v-model:value="language"
+        clearable
+        placeholder="全部语言"
+        :style="{ width: '140px' }"
+        :options="[
+          { label: '日语', value: 'ja' },
+          { label: '英语', value: 'en' },
+        ]"
+      />
       <div class="search-wrapper">
         <NInput
           v-model:value="search"
@@ -150,7 +189,7 @@ onMounted(refresh);
           <BookOpenText :size="32" />
         </div>
         <h2>书架空空如也</h2>
-        <p>导入 .srpkg 双语阅读包，书籍正文、翻译和阅读笔记将完整保存在本机。</p>
+        <p>导入 TXT 或 .srpkg 阅读包，在同一本书中阅读、查词和继续精译。</p>
         <button
           class="surface-button surface-button--primary empty-import-btn"
           type="button"
@@ -183,9 +222,10 @@ onMounted(refresh);
           <Plus :size="22" />
         </div>
         <strong>导入新书籍</strong>
-        <span>支持 .srpkg 格式</span>
+        <span>支持 TXT 和 .srpkg</span>
       </button>
     </div>
+    <ImportBookDialog v-if="preview" :preview="preview" @close="closeImport" @imported="imported" />
   </div>
 </template>
 

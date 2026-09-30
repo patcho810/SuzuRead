@@ -1,5 +1,5 @@
 import type { Component } from "vue";
-import { BookOpen, Info, Languages, Library, Settings } from "@lucide/vue";
+import { BookOpen, Info, History, Library, Settings } from "@lucide/vue";
 
 /**
  * 全局导航项数据契约定义
@@ -18,8 +18,8 @@ export interface NavItem {
  */
 export const PRIMARY_NAV_ITEMS: NavItem[] = [
   { key: "library", label: "书架", icon: Library },
-  { key: "reader", label: "阅读", icon: BookOpen },
-  { key: "projects", label: "翻译工程", icon: Languages },
+  { key: "dictionary", label: "词典", icon: BookOpen },
+  { key: "history", label: "历史", icon: History },
 ];
 
 /**

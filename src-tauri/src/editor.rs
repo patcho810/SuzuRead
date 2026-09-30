@@ -74,6 +74,9 @@ impl EditorState {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SentenceEditState {
+    /// Imported source is independent of whether a person later confirms it.
+    #[serde(default)]
+    pub translation_imported: bool,
     /// 译文已人工注入 / 确认。
     #[serde(default)]
     pub translated: bool,

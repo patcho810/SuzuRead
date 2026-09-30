@@ -136,6 +136,12 @@ export function useTranslateEditor({
     markDirty();
   }
 
+  function confirmTranslation(blockId: string, sentenceId: string) {
+    apply((current, currentEditor) =>
+      edits.confirmTranslation(current, currentEditor, blockId, sentenceId),
+    );
+  }
+
   function redo() {
     const next = history.redo(snapshot(), currentChapterFile.value);
     if (!next) return;
@@ -192,6 +198,7 @@ export function useTranslateEditor({
     setBlockType,
     setBlockReviewNeeded,
     setSentenceReviewNeeded,
+    confirmTranslation,
     undo,
     redo,
     addGlossaryEntry,

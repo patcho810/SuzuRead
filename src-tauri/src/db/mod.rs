@@ -4,9 +4,11 @@
 //! 迁移文件在 `src-tauri/migrations/`，启动时由 `sqlx::migrate!` 执行。
 
 pub mod dictionaries;
+pub mod history;
 pub mod packages;
 pub mod progress;
 pub mod projects;
+pub mod readings;
 pub mod settings;
 
 use std::path::Path;

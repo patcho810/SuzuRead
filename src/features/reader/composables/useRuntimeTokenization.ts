@@ -1,6 +1,7 @@
-import { ref, watch, type Ref } from "vue";
-import { tokenizeTexts } from "../../../api/dictionary";
+import { ref, watch, getCurrentScope, onScopeDispose, type Ref } from "vue";
+import { tokenizeTexts, onDictionaryInstallProgress } from "../../../api/dictionary";
 import type { Chapter, Manifest, Sentence } from "../../../types/srpkg";
+import type { WordMode } from "../../../api/books";
 
 export type RuntimeTokenizationStatus =
   "idle" | "running" | "ready" | "missing_dictionary" | "unsupported_language" | "error";
@@ -10,6 +11,7 @@ const CHUNK_SIZE = 128;
 export function useRuntimeTokenization(
   manifest: Ref<Manifest | null>,
   chapter: Ref<Chapter | null>,
+  wordMode: Ref<WordMode> = ref("auto"),
 ) {
   const status = ref<RuntimeTokenizationStatus>("idle");
   const error = ref<string | null>(null);
@@ -21,7 +23,7 @@ export function useRuntimeTokenization(
     const requestGeneration = ++generation;
     error.value = null;
 
-    if (!currentManifest || !currentChapter) {
+    if (!currentManifest || !currentChapter || wordMode.value === "sentence") {
       status.value = "idle";
       return;
     }
@@ -67,7 +69,24 @@ export function useRuntimeTokenization(
     }
   }
 
-  watch([manifest, chapter], () => void prepare(), { flush: "post" });
+  watch([manifest, chapter, wordMode], () => void prepare(), { flush: "post" });
+  if (getCurrentScope()) {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void onDictionaryInstallProgress((event) => {
+      if (event.phase === "complete") void prepare();
+    })
+      .then((stop) => {
+        if (disposed) stop();
+        else unlisten = stop;
+      })
+      .catch(() => {});
+    onScopeDispose(() => {
+      disposed = true;
+      generation++;
+      unlisten?.();
+    });
+  }
 
   return { status, error, prepare };
 }

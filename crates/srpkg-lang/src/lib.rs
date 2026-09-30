@@ -13,6 +13,7 @@
 //! 边界不落在字符中间——lindera 保证按 UTF-8 char 边界切，本 crate 保证不切
 //! 进 surrogate pair（BMP 外字符两个 UTF-16 code unit 视为整体）。
 
+pub mod en;
 pub mod error;
 #[cfg(feature = "ja")]
 pub mod ja;

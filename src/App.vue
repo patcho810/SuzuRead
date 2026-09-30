@@ -34,7 +34,7 @@ const isWorkspace = computed(() => route.name === "reader" || route.name === "tr
             <AppNav />
             <!-- 内容区域 -->
             <main class="app-content" :class="{ 'app-content--workspace': isWorkspace }">
-              <RouterView />
+              <RouterView :key="route.fullPath" />
             </main>
           </div>
         </div>

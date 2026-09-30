@@ -2,13 +2,14 @@
 // 翻译编辑器主视图。IDE 式外壳：顶栏（收纳章节选择器 + 面板开关）+ 主 grid + 底栏校验。
 // 主 grid 列随面板开关动态：[术语栏?] [正文] [AI/历史?]。正文复用阅读页 --reader-* 排版。
 // 页面只协调布局、路由和会话；内容编辑与保存不变量由页面作用域 composable/service 负责。
-import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { useRouter } from "vue-router";
+import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, watch, toRaw } from "vue";
+import { useRoute, useRouter, onBeforeRouteLeave, onBeforeRouteUpdate } from "vue-router";
 import { NSpin, NEmpty, NButton, useMessage, useDialog } from "naive-ui";
 import { useTranslateSession, ExportCheckFailed } from "../composables/useTranslateSession";
 import { useReadingPalette } from "../../../theme/useReadingPalette";
 import { useReadingTypographyStore } from "../../../stores/readingTypography";
 import { useAssistantConversation } from "../../assistant/composables/useAssistantConversation";
+import { toSentenceRef } from "../../assistant/model/chatRequest";
 import ProjectTopbar from "../components/ProjectTopbar.vue";
 import TranslationCanvas from "../components/TranslationCanvas.vue";
 import GlossarySidebar from "../components/GlossarySidebar.vue";
@@ -17,14 +18,60 @@ import ExportProjectDialogContent from "../components/ExportProjectDialogContent
 import { useEditorShortcuts } from "../composables/useEditorShortcuts";
 import AiChat from "../../assistant/components/AiChat.vue";
 import QueryHistory from "../../assistant/components/QueryHistory.vue";
+import type { ChatContext } from "../../../api/ai";
 import type { ValidationIssue } from "../../../types/editor";
+import { historyLocation } from "../../history/historyLocation";
+import { bookForProject, type BookRecord } from "../../../api/books";
+import { useBookReadings } from "../../reader/composables/useBookReadings";
+import { applyReadingOverrides } from "../../reader/model/readingOverrides";
+import { useRuntimeTokenization } from "../../reader/composables/useRuntimeTokenization";
+import type { Chapter } from "../../../types/srpkg";
 
 const props = defineProps<{ projectId: string }>();
 
 const router = useRouter();
+const route = useRoute();
 const message = useMessage();
 const dialog = useDialog();
 const session = useTranslateSession();
+const book = ref<BookRecord | null>(null);
+const enhancedChapter = ref<Chapter | null>(null);
+watch(
+  () => session.chapter,
+  (value) => {
+    enhancedChapter.value = value ? structuredClone(toRaw(value)) : null;
+  },
+);
+useRuntimeTokenization(
+  computed(() => session.manifest),
+  enhancedChapter,
+  computed(() => book.value?.wordMode ?? "auto"),
+);
+const readings = useBookReadings(
+  computed(() => book.value?.bookId ?? ""),
+  (msg) => message.warning(msg),
+);
+const displayChapter = computed(() =>
+  enhancedChapter.value
+    ? {
+        ...enhancedChapter.value,
+        blocks: applyReadingOverrides(
+          enhancedChapter.value.blocks,
+          enhancedChapter.value.chapter_id,
+          {
+            corrections: readings.data.value.corrections,
+            terms: session.glossary.map((entry, index) => ({
+              id: index,
+              term: entry.term,
+              reading: entry.reading ?? null,
+              gloss: entry.gloss,
+              note: entry.note ?? null,
+            })),
+          },
+        ),
+      }
+    : null,
+);
 
 // 面板开关只服务当前工作区布局，不属于需要持久化的翻译会话。
 const showGlossary = ref(false);
@@ -36,8 +83,63 @@ const editorVars = useReadingPalette();
 // 正文复用阅读页 --reader-* 排版偏好（字号/行距/缩进/段距/页边距），与阅读页共享同一 store。
 const typography = useReadingTypographyStore();
 
-// AI / 历史目前是 mock；真实 provider 接入时只替换 assistant feature，不改工作区布局。
-const conversation = useAssistantConversation();
+// AI 面板的当前句 = 画布里选中的行。从 session.chapter 按 id 现取，已提交的译文会随之更新。
+const selection = ref<{ blockId: string; sentenceId: string } | null>(null);
+const selectedSentence = computed(() => {
+  const current = selection.value;
+  const block = session.chapter?.blocks.find((item) => item.id === current?.blockId);
+  return block?.sentences.find((item) => item.id === current?.sentenceId) ?? null;
+});
+const chatContext = computed<ChatContext | null>(() => {
+  const manifest = session.manifest;
+  if (!manifest) return null;
+  return {
+    mode: "translating",
+    title: manifest.title,
+    sourceLang: manifest.source_lang,
+    targetLang: manifest.target_lang,
+    chapterTitle:
+      session.chapters.find((item) => item.file === session.currentChapterFile)?.title ?? null,
+    glossary: session.glossary.map((entry) => ({
+      term: entry.term,
+      reading: entry.reading ?? null,
+      gloss: entry.gloss,
+      note: entry.note ?? null,
+    })),
+  };
+});
+const focusRef = computed(() =>
+  selectedSentence.value && session.chapter
+    ? toSentenceRef(session.chapter.blocks, selectedSentence.value)
+    : null,
+);
+const conversation = useAssistantConversation({
+  context: () => chatContext.value,
+  focus: () => focusRef.value,
+  archive: {
+    source: () => ({
+      libraryId: null,
+      projectId: props.projectId,
+      sourceTitle: session.manifest?.title ?? null,
+      chapterId: session.chapter?.chapter_id ?? null,
+      chapterFile: session.currentChapterFile,
+      chapterTitle: chatContext.value?.chapterTitle ?? null,
+      blockId: selection.value?.blockId ?? null,
+      sentenceId: selection.value?.sentenceId ?? null,
+    }),
+    onError: (msg) => message.warning(msg),
+  },
+});
+
+// 请 AI 给翻译建议前先提交正在编辑的译文，让它点评的是最新版本。
+function askTranslationAdvice() {
+  commitActiveEditor();
+  conversation.askFocus();
+}
+
+function openAiSettings() {
+  void router.push({ name: "settings", query: { section: "ai" } });
+}
 
 // 右列是否有内容（AI 或历史任一开）——决定主 grid 是否留出右栏。
 const showRight = computed(() => showAi.value || showHistory.value);
@@ -52,15 +154,61 @@ const translatedTotal = computed(
       0,
     ) ?? 0,
 );
+const confirmedTotal = computed(
+  () =>
+    session.chapter?.blocks
+      .flatMap((b) => b.sentences)
+      .filter((s) => {
+        const state = session.editor.sentences[s.id];
+        return (
+          s.translation?.text.trim() &&
+          state?.translated &&
+          !state.reviewNeeded &&
+          !state.translationStale
+        );
+      }).length ?? 0,
+);
 
 async function open() {
+  // 换工程时旧对话不再适用；同一工程内切章保留对话。
+  conversation.clear();
   try {
+    book.value = await bookForProject(props.projectId);
     await session.open(props.projectId);
-    conversation.resetForChapter();
+    await openHistoryLocation();
   } catch {
     // open 内已置 errorMsg；这里补一个用户可见提示。
     message.error(session.errorMsg ?? "打开工程失败");
   }
+}
+
+async function openHistoryLocation() {
+  const target = historyLocation(route.query);
+  if (!target.chapterFile) return;
+  if (!session.chapters.some((chapter) => chapter.file === target.chapterFile)) {
+    message.warning("原章节已不存在，已打开工程的当前章节。");
+    return;
+  }
+  await session.loadChapterFile(target.chapterFile);
+  await nextTick();
+  const block = session.chapter?.blocks.find((item) =>
+    target.blockId
+      ? item.id === target.blockId
+      : item.sentences.some((s) => s.id === target.sentenceId),
+  );
+  if (
+    block &&
+    target.sentenceId &&
+    block.sentences.some((sentence) => sentence.id === target.sentenceId)
+  ) {
+    canvasRef.value?.selectSentence(block.id, target.sentenceId);
+  }
+  const selector = target.sentenceId
+    ? `[data-sentence-id="${CSS.escape(target.sentenceId)}"]`
+    : target.blockId
+      ? `[data-block-id="${CSS.escape(target.blockId)}"]`
+      : null;
+  if (selector) bodyEl.value?.querySelector(selector)?.scrollIntoView({ block: "center" });
 }
 
 // 持久化模块会把落盘失败写入 errorMsg；页面监听后转成用户可见提示。
@@ -75,7 +223,6 @@ async function onSelectChapter(file: string) {
   try {
     commitActiveEditor();
     await session.loadChapterFile(file);
-    conversation.resetForChapter();
   } catch {
     /* errorMsg watch 已提示 */
   }
@@ -104,8 +251,7 @@ async function doExport(withImport: boolean) {
     commitActiveEditor();
     const result = await session.exportProject(withImport);
     if (!result) return; // 用户在保存选择器里取消。
-    const suffix = result.imported ? "，已导入书架" : "";
-    message.success(`已导出 ${result.fileName}${suffix}`);
+    message.success(`已导出书籍快照 ${result.fileName}`);
   } catch (e) {
     if (e instanceof ExportCheckFailed) {
       // 校验拦下：issues 已回填当前会话，展开底栏面板提示用户。
@@ -149,7 +295,31 @@ async function onJumpIssue(issue: ValidationIssue) {
 async function onBack() {
   commitActiveEditor();
   await session.flushSave();
-  router.push({ name: "projects" });
+  if (session.dirty) {
+    message.error("保存尚未成功，请重试后离开");
+    return;
+  }
+  router.push({ name: "library" });
+}
+
+async function openReading() {
+  commitActiveEditor();
+  await session.flushSave();
+  if (session.dirty) {
+    message.error("保存尚未成功，请重试后切换");
+    return;
+  }
+  if (book.value)
+    await router.push({
+      name: "reader",
+      params: { libraryId: book.value.bookId },
+      query: {
+        chapterId: session.chapter?.chapter_id,
+        chapterFile: session.currentChapterFile ?? undefined,
+        blockId: selection.value?.blockId,
+        sentenceId: selection.value?.sentenceId,
+      },
+    });
 }
 
 useEditorShortcuts({
@@ -164,6 +334,13 @@ useEditorShortcuts({
 onMounted(() => {
   void open();
 });
+async function saveBeforeNavigation() {
+  commitActiveEditor();
+  await session.flushSave();
+  return !session.dirty;
+}
+onBeforeRouteLeave(saveBeforeNavigation);
+onBeforeRouteUpdate(saveBeforeNavigation);
 
 onBeforeUnmount(() => {
   // 离开编辑器前 flush 落盘 + 清空会话。
@@ -196,6 +373,7 @@ const bodyEl = ref<HTMLElement | null>(null);
       :can-undo="session.canUndo"
       :can-redo="session.canRedo"
       @back="onBack"
+      @read="openReading"
       @save="
         () => {
           commitActiveEditor();
@@ -223,12 +401,16 @@ const bodyEl = ref<HTMLElement | null>(null);
           <template v-if="session.chapter">
             <TranslationCanvas
               ref="canvasRef"
-              :chapter="session.chapter"
+              :chapter="displayChapter ?? session.chapter"
               :editor="session.editor"
+              :source-lang="session.manifest?.source_lang"
+              :target-lang="session.manifest?.target_lang"
               @save-translation="(b, s, t) => session.injectTranslation(b, s, t)"
+              @confirm-translation="(b, s) => session.confirmTranslation(b, s)"
               @toggle-sentence-review="
                 (b, s, review) => session.setSentenceReviewNeeded(b, s, review)
               "
+              @select-sentence="selection = $event"
             />
           </template>
           <NEmpty
@@ -237,7 +419,7 @@ const bodyEl = ref<HTMLElement | null>(null);
             class="ts-empty"
           >
             <template v-if="session.chapters.length === 0" #extra>
-              <NButton size="small" @click="onBack">返回工程列表</NButton>
+              <NButton size="small" @click="onBack">返回书架</NButton>
             </template>
           </NEmpty>
         </NSpin>
@@ -248,7 +430,20 @@ const bodyEl = ref<HTMLElement | null>(null);
           v-show="showAi"
           class="ts-right__ai"
           :messages="conversation.messages.value"
+          :availability="conversation.availability.value"
+          :busy="conversation.busy.value"
+          :can-ask="conversation.canAsk.value"
+          :focus="focusRef"
+          focus-action-label="翻译建议"
+          empty-hint="选中左侧一行即设为当前句，点「翻译建议」让 AI 推敲译文；术语表会一并参考。"
           @ask="conversation.askQuestion"
+          @ask-focus="askTranslationAdvice"
+          @clear-focus="selection = null"
+          @stop="conversation.stop"
+          @retry="conversation.retry"
+          @clear="conversation.clear"
+          @close="showAi = false"
+          @open-settings="openAiSettings"
         />
         <QueryHistory
           v-show="showHistory"
@@ -259,7 +454,10 @@ const bodyEl = ref<HTMLElement | null>(null);
     </div>
 
     <div class="editor-statusbar">
-      <span>{{ translatedTotal }} / {{ sentenceTotal }} 句已翻译</span>
+      <span
+        >共 {{ sentenceTotal }} 句 · 未译 {{ sentenceTotal - translatedTotal }} · 待复核
+        {{ translatedTotal - confirmedTotal }} · 已确认 {{ confirmedTotal }}</span
+      >
       <span>{{
         session.saving ? "正在保存" : session.dirty ? "有未保存更改" : "所有更改已保存"
       }}</span>

@@ -12,5 +12,6 @@ ja = ["dep:lindera"]
 [dependencies]
 srpkg-core = { workspace = true }
 thiserror = { workspace = true }
+unicode-normalization = "0.1"
 # 仅包含引擎；词典由应用运行时下载安装到 app_data_dir。
 lindera = { version = "0.32", default-features = false, optional = true }

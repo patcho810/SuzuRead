@@ -4,7 +4,10 @@ import { tokenizeTexts } from "../../../api/dictionary";
 import type { Chapter, Manifest } from "../../../types/srpkg";
 import { useRuntimeTokenization } from "./useRuntimeTokenization";
 
-vi.mock("../../../api/dictionary", () => ({ tokenizeTexts: vi.fn() }));
+vi.mock("../../../api/dictionary", () => ({
+  tokenizeTexts: vi.fn(),
+  onDictionaryInstallProgress: vi.fn().mockResolvedValue(() => {}),
+}));
 
 const manifest = (): Manifest => ({
   spec_version: "2.1",
@@ -46,6 +49,22 @@ const chapter = (): Chapter => ({
 
 describe("runtime chapter tokenization", () => {
   beforeEach(() => vi.mocked(tokenizeTexts).mockReset());
+
+  it("sentence mode skips analysis and preserves stored tokens for switching back", async () => {
+    const current = chapter();
+    current.blocks[0].sentences[0].tokens = [
+      { s: 0, e: 1, surface: "猫", phonetic: "ねこ", lemma: null, pos: null },
+    ];
+    const mode = ref<"auto" | "sentence">("sentence");
+    const runtime = useRuntimeTokenization(ref(manifest()), ref(current), mode);
+    await runtime.prepare();
+    expect(tokenizeTexts).not.toHaveBeenCalled();
+    expect(current.blocks[0].sentences[0].tokens).toHaveLength(1);
+    mode.value = "auto";
+    await runtime.prepare();
+    expect(runtime.status.value).toBe("ready");
+    expect(current.blocks[0].sentences[0].tokens[0].phonetic).toBe("ねこ");
+  });
 
   it("fills empty tokens in memory", async () => {
     vi.mocked(tokenizeTexts).mockResolvedValue({

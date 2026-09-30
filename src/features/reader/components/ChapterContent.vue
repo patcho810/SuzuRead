@@ -3,7 +3,7 @@
 // 同一源码行的多句内联渲染在同一段里（阅读连贯），只有源文真的换行了才另起一行。
 // 「句」仍是独立单位（可点击翻译 / 高亮），只是视觉上不再强制每句一行。
 // 注音模式给有 phonetic 的 token 套 ruby；双语模式在每行下补该行各句的译文。
-// 点词 → ask-token，点句 → ask-sentence（交给上层会话层处理）。
+// 点词 → ask-token（查词弹窗）；点句 → select-sentence（设为 AI 面板的当前句，不直接发请求）。
 import { reactive, ref } from "vue";
 import type { Block, Sentence, Token } from "../../../types/srpkg";
 import type { TokenAnchor, ViewMode } from "../types";
@@ -17,6 +17,8 @@ const props = defineProps<{
   currentBlockId?: string | null;
   /** 当前块高亮开关（读者偏好）。 */
   highlight?: boolean;
+  /** AI 面板当前句的 id，对应句加选中样式。 */
+  focusedSentenceId?: string | null;
   /** 当前书 library_id；用于把图片块的包内相对路径拼成 srpkg:// URL。 */
   libraryId: string;
 }>();
@@ -34,8 +36,14 @@ function imageUrl(src: string): string {
 
 const emit = defineEmits<{
   (e: "ask-token", token: Token, sentence: Sentence, anchor: TokenAnchor): void;
-  (e: "ask-sentence", sentence: Sentence): void;
+  (e: "select-sentence", sentence: Sentence): void;
 }>();
+
+// 拖选文字松开鼠标也会触发 click；有选区时视为在复制，不切换当前句。
+function selectSentence(sentence: Sentence) {
+  if (window.getSelection()?.toString().trim()) return;
+  emit("select-sentence", sentence);
+}
 
 // 把一个块的句按源码行分组：line_start=true 起新行，其余并入当前行。
 // 老包 / 缺字段时 line_start 缺省 true（每句独立成行，与升级前一致）。
@@ -138,10 +146,14 @@ function askToken(event: MouseEvent, token: Token, sentence: Sentence) {
               v-for="sentence in line"
               :key="sentence.id"
               class="sentence-span"
-              :class="{ 'sentence-span--active': activeHoverSentenceId === sentence.id }"
+              :data-sentence-id="sentence.id"
+              :class="{
+                'sentence-span--active': activeHoverSentenceId === sentence.id,
+                'sentence-span--focused': focusedSentenceId === sentence.id,
+              }"
               @mouseenter="activeHoverSentenceId = sentence.id"
               @mouseleave="activeHoverSentenceId = null"
-              @click="emit('ask-sentence', sentence)"
+              @click="selectSentence(sentence)"
             >
               <template
                 v-for="(part, index) in sentenceParts(sentence)"
@@ -174,10 +186,13 @@ function askToken(event: MouseEvent, token: Token, sentence: Sentence) {
               v-for="sentence in line.filter((s) => s.translation?.text)"
               :key="`trans-${sentence.id}`"
               class="translation-span"
-              :class="{ 'translation-span--active': activeHoverSentenceId === sentence.id }"
+              :class="{
+                'translation-span--active': activeHoverSentenceId === sentence.id,
+                'translation-span--focused': focusedSentenceId === sentence.id,
+              }"
               @mouseenter="activeHoverSentenceId = sentence.id"
               @mouseleave="activeHoverSentenceId = null"
-              @click="emit('ask-sentence', sentence)"
+              @click="selectSentence(sentence)"
             >
               {{ sentence.translation?.text }}
             </span>
@@ -243,6 +258,14 @@ function askToken(event: MouseEvent, token: Token, sentence: Sentence) {
 .sentence-span:hover,
 .sentence-span--active {
   background: var(--r-highlight);
+}
+
+/* AI 面板的当前句：高亮底色 + 强调色下划线，与悬停区分。 */
+.sentence-span--focused,
+.translation-span--focused {
+  background: var(--r-highlight);
+  text-decoration: underline 2px var(--r-accent);
+  text-underline-offset: 0.28em;
 }
 
 /* 段首缩进 */

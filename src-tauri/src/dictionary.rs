@@ -18,6 +18,7 @@ use uuid::Uuid;
 
 mod archive;
 mod catalog;
+mod local;
 
 use archive::extract_dictionary_archive;
 use catalog::{
@@ -25,6 +26,7 @@ use catalog::{
     MAX_ARCHIVE_BYTES, MAX_EXTRACTED_BYTES,
 };
 pub use catalog::{DictionaryCatalogEntry, ResourceKind};
+pub use local::LanguageCapability;
 
 use crate::{
     db::dictionaries::{self, InstalledDictionary, InstalledDictionaryPublic},
@@ -89,6 +91,7 @@ pub enum TokenizeTextsResult {
 pub enum LookupWordResult {
     Ok {
         entries: Vec<DictionaryLookupEntry>,
+        source: String,
     },
     NotFound,
     MissingDictionary {
@@ -112,6 +115,7 @@ pub struct DictionaryManager {
     installs: Mutex<HashMap<String, Arc<AtomicBool>>>,
     tokenizers: Mutex<TokenizerCache>,
     lexicons: Mutex<LexiconCache>,
+    english: Mutex<Option<(String, Arc<crate::lexicon_en::EnglishLexicon>)>>,
 }
 
 impl DictionaryManager {
@@ -137,6 +141,7 @@ impl DictionaryManager {
             installs: Mutex::new(HashMap::new()),
             tokenizers: Mutex::new(HashMap::new()),
             lexicons: Mutex::new(HashMap::new()),
+            english: Mutex::new(None),
         })
     }
 
@@ -180,12 +185,13 @@ impl DictionaryManager {
         let cancel = Arc::new(AtomicBool::new(false));
         {
             let mut installs = self.installs.lock().await;
-            if installs.insert(entry.id.clone(), cancel.clone()).is_some() {
+            if installs.contains_key(&entry.id) {
                 return Err(AppError::Other(format!(
                     "dictionary `{}` is already installing",
                     entry.id
                 )));
             }
+            installs.insert(entry.id.clone(), cancel.clone());
         }
 
         let result = self.install_inner(app, &entry, &cancel).await;
@@ -216,6 +222,7 @@ impl DictionaryManager {
             ));
         }
         if let Some(installed) = dictionaries::find_by_id(&self.pool, dictionary_id).await? {
+            self.clear_resource_cache(&installed).await;
             remove_managed_dir(&self.root, Path::new(&installed.dir_path)).await?;
             dictionaries::delete(&self.pool, dictionary_id).await?;
             self.clear_resource_cache(&installed).await;
@@ -225,6 +232,11 @@ impl DictionaryManager {
 
     pub async fn tokenize(&self, language: &str, text: &str) -> Result<TokenizeTextResult> {
         let primary = primary_subtag(language);
+        if primary == "en" {
+            let tokens = srpkg_lang::Tokenizer::tokenize(&srpkg_lang::en::EnglishTokenizer, text)
+                .map_err(|e| AppError::Other(e.to_string()))?;
+            return Ok(TokenizeTextResult::Ok { tokens });
+        }
         if !srpkg_lang::registry::is_supported(&primary) {
             return Ok(TokenizeTextResult::UnsupportedLanguage { language: primary });
         }
@@ -260,6 +272,16 @@ impl DictionaryManager {
             ));
         }
         let primary = primary_subtag(language);
+        if primary == "en" {
+            let tokens = texts
+                .iter()
+                .map(|text| {
+                    srpkg_lang::Tokenizer::tokenize(&srpkg_lang::en::EnglishTokenizer, text)
+                        .map_err(|e| AppError::Other(e.to_string()))
+                })
+                .collect::<Result<Vec<_>>>()?;
+            return Ok(TokenizeTextsResult::Ok { tokens });
+        }
         if !srpkg_lang::registry::is_supported(&primary) {
             return Ok(TokenizeTextsResult::UnsupportedLanguage { language: primary });
         }
@@ -293,6 +315,20 @@ impl DictionaryManager {
         phonetic: Option<&str>,
     ) -> Result<LookupWordResult> {
         let primary = primary_subtag(language);
+        if surface.chars().count() > 200
+            || lemma.is_some_and(|l| l.chars().count() > 200)
+            || phonetic.is_some_and(|p| p.chars().count() > 200)
+        {
+            return Err(AppError::Other("查询内容不能超过 200 字".into()));
+        }
+        if surface.trim().is_empty() {
+            return Ok(LookupWordResult::NotFound);
+        }
+        if primary == "en" {
+            return self
+                .lookup_english(preferred_gloss_language, surface, lemma)
+                .await;
+        }
         if primary != "ja" {
             return Ok(LookupWordResult::UnsupportedLanguage { language: primary });
         }
@@ -315,7 +351,10 @@ impl DictionaryManager {
         if entries.is_empty() {
             Ok(LookupWordResult::NotFound)
         } else {
-            Ok(LookupWordResult::Ok { entries })
+            Ok(LookupWordResult::Ok {
+                entries,
+                source: "JMdict".into(),
+            })
         }
     }
 
@@ -368,6 +407,9 @@ impl DictionaryManager {
         match installed.resource_kind.as_str() {
             "lexicon" => {
                 self.lexicons.lock().await.remove(&installed.language);
+                if installed.language == "en" {
+                    self.english.lock().await.take();
+                }
             }
             _ => {
                 self.tokenizers.lock().await.remove(&installed.language);
@@ -405,13 +447,22 @@ impl DictionaryManager {
             let extracted_path_clone = extracted_path.clone();
             let installed_limit = entry.installed_bytes.min(MAX_EXTRACTED_BYTES);
             let resource_kind = entry.kind;
+            let english = entry.engine == "ecdict-sqlite";
             tauri::async_runtime::spawn_blocking(move || {
-                extract_dictionary_archive(
-                    &archive_path_clone,
-                    &extracted_path_clone,
-                    installed_limit,
-                    resource_kind,
-                )
+                if english {
+                    archive::extract_english_archive(
+                        &archive_path_clone,
+                        &extracted_path_clone,
+                        installed_limit,
+                    )
+                } else {
+                    extract_dictionary_archive(
+                        &archive_path_clone,
+                        &extracted_path_clone,
+                        installed_limit,
+                        resource_kind,
+                    )
+                }
             })
             .await
             .map_err(|error| {
@@ -433,18 +484,28 @@ impl DictionaryManager {
                     })?;
                 }
                 ResourceKind::Lexicon => {
-                    let lexicon = JmdictLexicon::open(&extracted_path)
-                        .await
-                        .map_err(|error| {
-                            AppError::Other(format!("lexicon validation failed: {error}"))
-                        })?;
-                    let entries = lexicon
-                        .lookup("eng", "日本語", Some("日本語"), Some("にほんご"))
-                        .await?;
-                    if entries.is_empty() {
-                        return Err(AppError::Other(
-                            "lexicon smoke test returned no entry for 日本語".into(),
-                        ));
+                    if entry.engine == "ecdict-sqlite" {
+                        let english =
+                            crate::lexicon_en::EnglishLexicon::open(&extracted_path).await?;
+                        if english.lookup("zh", "hello", None).await?.is_empty() {
+                            return Err(AppError::Other("英语词典缺少基础词条".into()));
+                        }
+                        english.close().await;
+                    } else {
+                        let lexicon =
+                            JmdictLexicon::open(&extracted_path)
+                                .await
+                                .map_err(|error| {
+                                    AppError::Other(format!("lexicon validation failed: {error}"))
+                                })?;
+                        let entries = lexicon
+                            .lookup("eng", "日本語", Some("日本語"), Some("にほんご"))
+                            .await?;
+                        if entries.is_empty() {
+                            return Err(AppError::Other(
+                                "lexicon smoke test returned no entry for 日本語".into(),
+                            ));
+                        }
                     }
                 }
             }
@@ -457,6 +518,9 @@ impl DictionaryManager {
                 }
                 ResourceKind::Lexicon => {
                     self.lexicons.lock().await.remove(&entry.language);
+                    if entry.language == "en" {
+                        self.english.lock().await.take();
+                    }
                 }
             }
             emit_progress(app, entry, "complete", entry.archive_bytes)?;
@@ -524,6 +588,7 @@ impl DictionaryManager {
         entry: &DictionaryCatalogEntry,
         extracted_path: &Path,
     ) -> Result<()> {
+        let previous = dictionaries::find_by_id(&self.pool, &entry.id).await?;
         let parent = self.root.join(&entry.id);
         let target = parent.join(&entry.version);
         tokio::fs::create_dir_all(&parent).await?;
@@ -539,7 +604,6 @@ impl DictionaryManager {
             return Err(error.into());
         }
 
-        let previous = dictionaries::find_by_id(&self.pool, &entry.id).await?;
         let installed = InstalledDictionary {
             dictionary_id: entry.id.clone(),
             resource_kind: entry.kind.as_str().to_string(),
@@ -592,7 +656,7 @@ impl DictionaryManager {
             .into_iter()
             .map(|value| (value.dictionary_id.clone(), value))
             .collect::<HashMap<_, _>>();
-        Ok(catalog
+        let mut resources: Vec<DictionaryResource> = catalog
             .resources
             .into_iter()
             .map(|catalog| {
@@ -603,7 +667,27 @@ impl DictionaryManager {
                     catalog,
                 }
             })
-            .collect())
+            .collect();
+        for current in installed.values() {
+            if resources
+                .iter()
+                .any(|r| r.catalog.id == current.dictionary_id)
+            {
+                continue;
+            }
+            let local = Path::new(&current.dir_path).join("RESOURCE.json");
+            if tokio::fs::try_exists(&local).await? {
+                let catalog: DictionaryCatalogEntry =
+                    serde_json::from_slice(&tokio::fs::read(local).await?)?;
+                validate_entry(&catalog)?;
+                resources.push(DictionaryResource {
+                    catalog,
+                    installed: Some(InstalledDictionaryPublic::from(current)),
+                    update_available: false,
+                });
+            }
+        }
+        Ok(resources)
     }
 
     fn catalog_path(&self) -> PathBuf {

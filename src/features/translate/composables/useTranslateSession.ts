@@ -48,6 +48,7 @@ export function useTranslateSession() {
     if (currentChapterFile.value === file && chapter.value) return;
 
     await persistence.flushSave();
+    if (dirty.value) throw new Error("当前章节保存失败，请重试后切换");
     chapterLoading.value = true;
     try {
       chapter.value = await loadProjectChapter(projectId.value, file);
@@ -125,6 +126,7 @@ export function useTranslateSession() {
     removeGlossaryEntry: editing.removeGlossaryEntry,
     editSentenceText: editing.editSentenceText,
     injectTranslation: editing.injectTranslation,
+    confirmTranslation: editing.confirmTranslation,
     splitSentence: editing.splitSentence,
     mergeSentences: editing.mergeSentences,
     insertSentence: editing.insertSentence,

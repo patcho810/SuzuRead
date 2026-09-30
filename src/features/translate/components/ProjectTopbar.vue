@@ -18,7 +18,7 @@ const props = defineProps<{
   showHistory: boolean;
 }>();
 const emit = defineEmits<{
-  (e: "back" | "save" | "undo" | "redo" | "export"): void;
+  (e: "back" | "save" | "undo" | "redo" | "export" | "read"): void;
   (e: "update:currentChapterFile", value: string): void;
   (e: "update:showGlossary" | "update:showAi" | "update:showHistory", value: boolean): void;
 }>();
@@ -32,9 +32,9 @@ const chapterOptions = computed(() =>
     <div class="pt-left">
       <NTooltip
         ><template #trigger
-          ><NButton quaternary circle aria-label="返回工程列表" @click="emit('back')"
+          ><NButton quaternary circle aria-label="返回书架" @click="emit('back')"
             ><template #icon><ArrowLeft :size="18" /></template></NButton></template
-        >返回工程列表</NTooltip
+        >返回书架</NTooltip
       >
       <strong class="pt-title">{{ title }}</strong>
       <NSelect
@@ -109,6 +109,7 @@ const chapterOptions = computed(() =>
         >查询历史</NTooltip
       >
       <TypographySettings />
+      <NButton size="small" :disabled="saving" @click="emit('read')">阅读</NButton>
       <NButton size="small" type="primary" class="export-button" @click="emit('export')"
         ><template #icon><Download :size="15" /></template><span>导出</span></NButton
       >

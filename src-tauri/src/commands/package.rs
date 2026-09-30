@@ -140,9 +140,7 @@ pub async fn open_package(
     state: State<'_, AppState>,
     library_id: String,
 ) -> Result<srpkg_core::manifest::Manifest> {
-    let bytes = read_package_bytes(&state, &library_id).await?;
-    let reader = SafeZipReader::open(bytes)?;
-    let manifest = reader.manifest().clone();
+    let manifest = state.books.manifest(&library_id).await?;
     packages::touch_last_opened(&state.pool, &library_id).await?;
     Ok(manifest)
 }
@@ -154,33 +152,17 @@ pub async fn load_chapter(
     library_id: String,
     chapter_file: String,
 ) -> Result<Chapter> {
-    let bytes = read_package_bytes(&state, &library_id).await?;
-    let mut reader = SafeZipReader::open(bytes)?;
-    let raw = reader.read_chapter_raw(&chapter_file)?;
-    let chapter: Chapter = serde_json::from_slice(&raw).map_err(srpkg_core::Error::from)?;
-    Ok(chapter)
+    state.books.chapter(&library_id, &chapter_file).await
 }
 
 /// 从书架删除一个包（同时删掉内部存储文件）。
 #[tauri::command]
 pub async fn delete_package(state: State<'_, AppState>, library_id: String) -> Result<()> {
-    if let Some(path) = packages::delete(&state.pool, &library_id).await? {
-        let _ = tokio::fs::remove_file(&path).await;
-    }
-    Ok(())
+    state.books.delete(&library_id).await
 }
 
 /// 内部存储中包目录：`<app_data_dir>/packages/`。
 fn packages_dir(app: &AppHandle) -> Result<PathBuf> {
     let base = app.path().app_data_dir()?;
     Ok(base.join(PACKAGES_DIR))
-}
-
-/// 按 `library_id` 读出内部存储中的包字节。
-async fn read_package_bytes(state: &AppState, library_id: &str) -> Result<Vec<u8>> {
-    let path = packages::file_path(&state.pool, library_id)
-        .await?
-        .ok_or_else(|| AppError::Other(format!("no package with library_id `{library_id}`")))?;
-    let bytes = tokio::fs::read(&path).await?;
-    Ok(bytes)
 }

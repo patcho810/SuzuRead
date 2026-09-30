@@ -75,6 +75,7 @@ export function useTranslatePersistence(state: TranslatePersistenceState) {
   async function exportProject(autoImport: boolean): Promise<ExportResult | null> {
     if (!state.projectId.value) return null;
     await flushSave();
+    if (state.dirty.value) throw new Error("保存失败，无法导出最新内容，请重试");
     try {
       return await apiExportProject(state.projectId.value, autoImport);
     } catch (cause) {

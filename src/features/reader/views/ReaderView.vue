@@ -1,34 +1,61 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, toRef } from "vue";
-import { useRouter } from "vue-router";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, toRef, watch } from "vue";
+import { useRoute, useRouter } from "vue-router";
 import { Bot } from "@lucide/vue";
-import { NEmpty, NSpin, useMessage } from "naive-ui";
+import { NEmpty, NSpin, NDrawer, NDrawerContent, useMessage } from "naive-ui";
+import DictionaryPanel from "../components/DictionaryPanel.vue";
+import LanguageCapabilities from "../../../components/LanguageCapabilities.vue";
+import { getBook, setBookWordMode, type BookRecord, type WordMode } from "../../../api/books";
 import ReaderTopbar from "../components/ReaderTopbar.vue";
 import ChapterContent from "../components/ChapterContent.vue";
 import AiPanel from "../components/AiPanel.vue";
 import WordLookupPopover from "../components/WordLookupPopover.vue";
+import AiChat from "../../assistant/components/AiChat.vue";
 import { useChapter } from "../composables/useChapter";
 import { useAssistantConversation } from "../../assistant/composables/useAssistantConversation";
+import { toSentenceRef } from "../../assistant/model/chatRequest";
 import { useDictionaryLookup } from "../composables/useDictionaryLookup";
 import { useRuntimeTokenization } from "../composables/useRuntimeTokenization";
 import { useReadingProgress } from "../composables/useReadingProgress";
 import { useReadingTypographyStore } from "../../../stores/readingTypography";
 import { useReaderPanelsStore } from "../stores/readerPanels";
 import { useReadingPalette } from "../../../theme/useReadingPalette";
+import type { ChatContext } from "../../../api/ai";
 import type { TokenAnchor, ViewMode } from "../types";
 import type { Sentence, Token } from "../../../types/srpkg";
+import type { HistorySource } from "../../../api/history";
+import { historyLocation } from "../../history/historyLocation";
+import { useBookReadings } from "../composables/useBookReadings";
+import { applyReadingOverrides } from "../model/readingOverrides";
+import ReadingCorrectionDialog from "../components/ReadingCorrectionDialog.vue";
+import BookGlossaryDrawer from "../components/BookGlossaryDrawer.vue";
+import type { BookTermInput } from "../../../api/readings";
 
 const props = defineProps<{ libraryId: string }>();
 const message = useMessage();
 const router = useRouter();
+const route = useRoute();
 const viewMode = ref<ViewMode>("bilingual");
 const typography = useReadingTypographyStore();
 const panels = useReaderPanelsStore();
 const readerVars = useReadingPalette();
 const paneRef = ref<HTMLElement | null>(null);
-const conversation = useAssistantConversation();
 const initializing = ref(true);
 const lookupAnchor = ref<TokenAnchor | null>(null);
+/** AI 面板的当前句：点正文句子只设为当前句，由面板按钮决定是否发请求。 */
+const focusedSentence = ref<Sentence | null>(null);
+const showGlossary = ref(false);
+const showDictionary = ref(false);
+const book = ref<BookRecord | null>(null);
+const wordMode = ref<WordMode>("sentence");
+const modeSaving = ref(false);
+const bookReadings = useBookReadings(toRef(props, "libraryId"), (msg) => message.error(msg));
+const correctionTarget = ref<{
+  token: Token;
+  sentence: Sentence;
+  chapterId: string;
+  chapterFile: string;
+} | null>(null);
 
 const {
   manifest,
@@ -36,15 +63,17 @@ const {
   loading,
   chapterLoading,
   titleText,
-  blocks,
+  blocks: originalBlocks,
   currentChapterFile,
   selectedChapterMeta,
   initialize,
 } = useChapter(toRef(props, "libraryId"), {
   onError: (msg) => message.error(msg),
   onChapterLoaded: () => {
-    conversation.resetForChapter();
+    // 对话跨章节保留；当前句属于旧章节，清掉。
+    focusedSentence.value = null;
     lookupAnchor.value = null;
+    correctionTarget.value = null;
     if (!initializing.value) {
       void nextTick().then(() => {
         if (paneRef.value) paneRef.value.scrollTop = 0;
@@ -55,8 +84,73 @@ const {
   },
 });
 
-const runtimeTokenization = useRuntimeTokenization(manifest, chapter);
-const dictionaryLookup = useDictionaryLookup();
+const blocks = computed(() =>
+  wordMode.value === "sentence"
+    ? originalBlocks.value.map((block) => ({
+        ...block,
+        sentences: block.sentences.map((sentence) => ({ ...sentence, tokens: [] })),
+      }))
+    : applyReadingOverrides(
+        originalBlocks.value,
+        chapter.value?.chapter_id ?? "",
+        bookReadings.data.value,
+      ),
+);
+watch(blocks, (updated) => {
+  if (focusedSentence.value)
+    focusedSentence.value =
+      updated
+        .flatMap((block) => block.sentences)
+        .find((sentence) => sentence.id === focusedSentence.value?.id) ?? null;
+});
+
+const chatContext = computed<ChatContext | null>(() => {
+  const current = manifest.value;
+  if (!current) return null;
+  return {
+    mode: "reading",
+    title: current.title,
+    sourceLang: current.source_lang,
+    targetLang: current.target_lang,
+    chapterTitle: selectedChapterMeta.value?.title ?? null,
+    glossary: bookReadings.data.value.terms.map((entry) => ({
+      term: entry.term,
+      reading: entry.reading,
+      gloss: entry.gloss || (entry.reading ? `本书固定读音：${entry.reading}` : (entry.note ?? "")),
+      note: entry.note,
+    })),
+  };
+});
+const focusRef = computed(() =>
+  focusedSentence.value ? toSentenceRef(blocks.value, focusedSentence.value) : null,
+);
+const conversation = useAssistantConversation({
+  context: () => chatContext.value,
+  focus: () => focusRef.value,
+  archive: { source: querySource, onError: (msg) => message.warning(msg) },
+});
+
+function querySource(sentenceId = focusedSentence.value?.id): HistorySource {
+  const block = blocks.value.find((item) =>
+    item.sentences.some((sentence) => sentence.id === sentenceId),
+  );
+  return {
+    libraryId: props.libraryId,
+    projectId: null,
+    sourceTitle: manifest.value?.title ?? null,
+    chapterId: selectedChapterMeta.value?.id ?? null,
+    chapterTitle: selectedChapterMeta.value?.title ?? null,
+    chapterFile: currentChapterFile.value || null,
+    blockId: block?.id ?? null,
+    sentenceId: sentenceId ?? null,
+  };
+}
+
+const runtimeTokenization = useRuntimeTokenization(manifest, chapter, wordMode);
+const dictionaryLookup = useDictionaryLookup({
+  source: querySource,
+  onError: (msg) => message.warning(msg),
+});
 const chapters = computed(() => manifest.value?.chapters ?? []);
 const sidePanelOpen = computed(() => panels.prefs.aiOpen);
 const readerLayout = computed(() => ({ "--reader-panel-width": `${panels.prefs.aiWidth}px` }));
@@ -81,6 +175,39 @@ function toggleAiPanel() {
   panels.prefs.aiOpen = !panels.prefs.aiOpen;
 }
 
+async function toggleWordMode() {
+  if (modeSaving.value) return;
+  modeSaving.value = true;
+  const mode = wordMode.value === "auto" ? "sentence" : "auto";
+  try {
+    await setBookWordMode(props.libraryId, mode);
+    wordMode.value = mode;
+    closeLookup();
+  } catch (cause) {
+    message.error(String(cause));
+  } finally {
+    modeSaving.value = false;
+  }
+}
+async function openEditing() {
+  if (!book.value?.projectId) return;
+  await progress.saveNow();
+  await router.push({
+    name: "translate",
+    params: { projectId: book.value.projectId },
+    query: {
+      chapterFile: currentChapterFile.value,
+      chapterId: chapter.value?.chapter_id,
+      sentenceId: focusedSentence.value?.id,
+    },
+  });
+}
+function askManualWord(query: string) {
+  showDictionary.value = false;
+  panels.prefs.aiOpen = true;
+  conversation.askQuestion(query);
+}
+
 function lookupToken(token: Token, sentence: Sentence, anchor: TokenAnchor) {
   const currentManifest = manifest.value;
   if (!currentManifest) return;
@@ -97,10 +224,123 @@ function closeLookup() {
   lookupAnchor.value = null;
 }
 
+const lookupBookTerm = computed(
+  () =>
+    bookReadings.data.value.terms.find(
+      (term) => term.term === dictionaryLookup.state.token?.surface,
+    ) ?? null,
+);
+const targetBookTerm = computed(
+  () =>
+    bookReadings.data.value.terms.find(
+      (term) => term.term === correctionTarget.value?.token.surface,
+    ) ?? null,
+);
+const targetCorrection = computed(() => {
+  const target = correctionTarget.value;
+  return target
+    ? (bookReadings.data.value.corrections.find(
+        (entry) =>
+          entry.chapterId === target.chapterId &&
+          entry.sentenceId === target.sentence.id &&
+          entry.s === target.token.s &&
+          entry.e === target.token.e,
+      ) ?? null)
+    : null;
+});
+
+function openReadingCorrection() {
+  const { token, sentence } = dictionaryLookup.state;
+  if (!token || !sentence || !chapter.value || !bookReadings.ready.value) return;
+  bookReadings.error.value = null;
+  correctionTarget.value = {
+    token: { ...token },
+    sentence,
+    chapterId: chapter.value.chapter_id,
+    chapterFile: currentChapterFile.value,
+  };
+  closeLookup();
+}
+
+async function saveReading(value: {
+  scope: "occurrence" | "book";
+  reading: string;
+  gloss: string;
+  note: string;
+}) {
+  const target = correctionTarget.value;
+  if (!target) return;
+  const saved =
+    value.scope === "book"
+      ? await bookReadings.saveTerm({
+          id: targetBookTerm.value?.id ?? null,
+          term: target.token.surface,
+          reading: value.reading,
+          gloss: value.gloss,
+          note: value.note || null,
+        })
+      : await bookReadings.saveCorrection({
+          chapterId: target.chapterId,
+          chapterFile: target.chapterFile,
+          sentenceId: target.sentence.id,
+          s: target.token.s,
+          e: target.token.e,
+          surface: target.token.surface,
+          reading: value.reading,
+        });
+  if (saved && correctionTarget.value === target) {
+    correctionTarget.value = null;
+    message.success("读音已保存");
+  }
+}
+
+async function restoreReading() {
+  if (!targetCorrection.value) return;
+  const target = correctionTarget.value;
+  if (await bookReadings.deleteCorrection(targetCorrection.value.id)) {
+    if (correctionTarget.value === target) correctionTarget.value = null;
+    message.success("已移除当前修正");
+  }
+}
+
+async function saveTerm(input: BookTermInput) {
+  if (await bookReadings.saveTerm(input)) message.success("本书词条已保存");
+}
+
 function openLanguageResources() {
   closeLookup();
   void router.push({ name: "settings", query: { section: "resources" } });
 }
+
+function openAiSettings() {
+  void router.push({ name: "settings", query: { section: "ai" } });
+}
+
+// 再点一次同一句取消选中。
+function toggleFocus(sentence: Sentence) {
+  focusedSentence.value = focusedSentence.value?.id === sentence.id ? null : sentence;
+}
+
+// 查词弹窗的「问 AI」：打开面板，把词所在句设为当前句，并立即提问。
+function askAiAboutToken() {
+  const { token, sentence } = dictionaryLookup.state;
+  if (!token || !sentence) return;
+  closeLookup();
+  panels.prefs.aiOpen = true;
+  focusedSentence.value = sentence;
+  conversation.askWord(token, sentence, blocks.value);
+}
+
+// 路由复用同一组件切换到另一本书时，旧书的对话不再适用。
+watch(
+  () => props.libraryId,
+  () => {
+    conversation.clear();
+    focusedSentence.value = null;
+    correctionTarget.value = null;
+    showGlossary.value = false;
+  },
+);
 
 function goChapter(delta: number) {
   const next = chapters.value[chapterIndex.value + delta];
@@ -112,6 +352,7 @@ function onReaderScroll() {
 }
 
 function onKeydown(event: KeyboardEvent) {
+  if (showGlossary.value || showDictionary.value || correctionTarget.value) return;
   const el = paneRef.value;
   const target = event.target as HTMLElement | null;
   if (
@@ -155,11 +396,32 @@ function onKeydown(event: KeyboardEvent) {
 }
 
 onMounted(async () => {
+  try {
+    book.value = await getBook(props.libraryId);
+    wordMode.value = book.value.wordMode;
+  } catch (cause) {
+    message.error(`打开书籍失败：${String(cause)}`);
+  }
   const saved = await progress.loadSaved();
-  await initialize(saved?.chapterId);
+  const target = historyLocation(route.query);
+  await initialize(target.chapterId ?? saved?.chapterId);
   await nextTick();
   progress.attach();
-  if (saved) progress.scrollToAnchor(saved.blockId, saved.scrollRatio);
+  if (target.chapterId) {
+    if (selectedChapterMeta.value?.id === target.chapterId) {
+      const sentence = blocks.value
+        .flatMap((block) => block.sentences)
+        .find((item) => item.id === target.sentenceId);
+      focusedSentence.value = sentence ?? null;
+      const anchor = target.sentenceId
+        ? paneRef.value?.querySelector(`[data-sentence-id="${CSS.escape(target.sentenceId)}"]`)
+        : target.blockId
+          ? paneRef.value?.querySelector(`[data-block-id="${CSS.escape(target.blockId)}"]`)
+          : null;
+      if (anchor) anchor.scrollIntoView({ block: "center" });
+      else if (target.blockId) progress.scrollToAnchor(target.blockId, 0);
+    } else message.warning("原章节已不存在，已打开书籍首页。");
+  } else if (saved) progress.scrollToAnchor(saved.blockId, saved.scrollRatio);
   initializing.value = false;
   window.addEventListener("keydown", onKeydown);
   window.addEventListener("resize", closeLookup);
@@ -180,8 +442,15 @@ onBeforeUnmount(() => {
       :chapters="chapters"
       :progress-percent="progressPercent"
       :ai-open="panels.prefs.aiOpen"
+      :sentence-mode="wordMode === 'sentence'"
+      :mode-saving="modeSaving"
+      :can-edit="Boolean(book?.projectId)"
       @back="goBackToLibrary"
       @toggle-ai="toggleAiPanel"
+      @open-glossary="showGlossary = true"
+      @open-dictionary="showDictionary = true"
+      @toggle-word-mode="toggleWordMode"
+      @edit="openEditing"
       @jump-top="progress.jumpTo('top')"
       @jump-bottom="progress.jumpTo('bottom')"
     />
@@ -203,9 +472,10 @@ onBeforeUnmount(() => {
             v-if="runtimeTokenization.status.value === 'missing_dictionary'"
             class="resource-notice"
           >
-            <span>安装日语分词资源后，正文词语即可点击查询。</span>
+            <span>分词资源尚未安装，仍可逐句阅读或手动查词。</span>
             <button type="button" @click="openLanguageResources">打开语言资源</button>
           </div>
+
           <div
             v-else-if="runtimeTokenization.status.value === 'error'"
             class="resource-notice resource-notice--error"
@@ -220,6 +490,10 @@ onBeforeUnmount(() => {
             正在准备点词查询
           </div>
 
+          <details v-if="manifest" class="resource-notice">
+            <summary>{{ wordMode === "sentence" ? "句级阅读" : "词语辅助" }} · 语言资源</summary>
+            <LanguageCapabilities :language="manifest.source_lang" />
+          </details>
           <div class="reader-pane__inner" :style="typography.cssVars">
             <ChapterContent
               :blocks="blocks"
@@ -227,20 +501,34 @@ onBeforeUnmount(() => {
               :library-id="libraryId"
               :current-block-id="progress.currentBlockId.value"
               :highlight="typography.prefs.highlightCurrentLine"
+              :focused-sentence-id="focusedSentence?.id ?? null"
               @ask-token="lookupToken"
-              @ask-sentence="conversation.askSentence"
+              @select-sentence="toggleFocus"
             />
           </div>
         </article>
 
         <AiPanel
           v-if="sidePanelOpen"
-          :messages="conversation.messages.value"
           :width="panels.prefs.aiWidth"
-          @ask="conversation.askQuestion"
-          @close="panels.prefs.aiOpen = false"
           @update:width="panels.setAiWidth"
-        />
+        >
+          <AiChat
+            :messages="conversation.messages.value"
+            :availability="conversation.availability.value"
+            :busy="conversation.busy.value"
+            :can-ask="conversation.canAsk.value"
+            :focus="focusRef"
+            @ask="conversation.askQuestion"
+            @ask-focus="conversation.askFocus"
+            @clear-focus="focusedSentence = null"
+            @stop="conversation.stop"
+            @retry="conversation.retry"
+            @clear="conversation.clear"
+            @close="panels.prefs.aiOpen = false"
+            @open-settings="openAiSettings"
+          />
+        </AiPanel>
 
         <button
           v-else
@@ -258,9 +546,53 @@ onBeforeUnmount(() => {
       v-if="lookupAnchor"
       :anchor="lookupAnchor"
       :state="dictionaryLookup.state"
+      :book-term="lookupBookTerm"
+      :can-correct="bookReadings.ready.value && /^ja(?:[-_]|$)/i.test(manifest?.source_lang ?? '')"
       @close="closeLookup"
       @settings="openLanguageResources"
+      @ask-ai="askAiAboutToken"
+      @correct-reading="openReadingCorrection"
     />
+    <ReadingCorrectionDialog
+      v-if="correctionTarget"
+      :token="correctionTarget.token"
+      :sentence-text="correctionTarget.sentence.text"
+      :book-term="targetBookTerm"
+      :has-correction="Boolean(targetCorrection)"
+      :saving="bookReadings.saving.value"
+      :error="bookReadings.error.value"
+      @close="correctionTarget = null"
+      @save="saveReading"
+      @restore="restoreReading"
+    />
+    <BookGlossaryDrawer
+      :show="showGlossary"
+      :title="bookTitle"
+      :language="manifest?.source_lang ?? 'ja'"
+      :entries="bookReadings.data.value.terms"
+      :loading="bookReadings.loading.value"
+      :saving="bookReadings.saving.value"
+      :ready="bookReadings.ready.value"
+      :error="bookReadings.error.value"
+      @close="showGlossary = false"
+      @reload="bookReadings.reload"
+      @save="saveTerm"
+      @remove="bookReadings.deleteTerm"
+    />
+    <NDrawer
+      :show="showDictionary"
+      :width="460"
+      :style="{ maxWidth: '100vw' }"
+      @update:show="showDictionary = $event"
+      ><NDrawerContent title="词典" closable
+        ><DictionaryPanel
+          v-if="showDictionary"
+          :language="manifest?.source_lang"
+          :book-id="libraryId"
+          :book-title="bookTitle"
+          can-ask-ai
+          @ask-ai="askManualWord" /></NDrawerContent
+    ></NDrawer>
   </main>
 </template>
 
@@ -344,6 +676,13 @@ onBeforeUnmount(() => {
 }
 .resource-notice--error {
   color: var(--danger);
+}
+details.resource-notice {
+  position: static;
+  display: block;
+}
+details.resource-notice summary {
+  cursor: pointer;
 }
 .tokenizing-status {
   position: sticky;

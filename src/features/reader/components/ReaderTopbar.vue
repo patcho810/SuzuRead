@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { ArrowDownToLine, ArrowLeft, ArrowUpToLine, Bot } from "@lucide/vue";
+import { ArrowDownToLine, ArrowLeft, ArrowUpToLine, BookOpen, Bot } from "@lucide/vue";
 import { NButton, NSelect, NTooltip } from "naive-ui";
 import TypographySettings from "../../../components/reading/TypographySettings.vue";
 import type { ChapterMeta } from "../../../types/srpkg";
@@ -13,6 +13,9 @@ const props = defineProps<{
   currentChapterFile: string;
   progressPercent: number;
   aiOpen: boolean;
+  sentenceMode?: boolean;
+  modeSaving?: boolean;
+  canEdit?: boolean;
 }>();
 const emit = defineEmits<{
   (e: "update:viewMode", value: ViewMode): void;
@@ -21,6 +24,8 @@ const emit = defineEmits<{
   (e: "jump-bottom"): void;
   (e: "back"): void;
   (e: "toggle-ai"): void;
+  (e: "open-glossary"): void;
+  (e: "open-dictionary" | "toggle-word-mode" | "edit"): void;
 }>();
 const chapterOptions = computed(() =>
   props.chapters.map((chapter) => ({ label: chapter.title, value: chapter.file })),
@@ -119,6 +124,28 @@ const chapterOptions = computed(() =>
       </NTooltip>
 
       <TypographySettings />
+      <NButton size="small" quaternary @click="emit('open-dictionary')">查词</NButton>
+      <NButton
+        size="small"
+        quaternary
+        :loading="modeSaving"
+        :aria-pressed="sentenceMode"
+        @click="emit('toggle-word-mode')"
+        >{{ sentenceMode ? "句级" : "词级" }}</NButton
+      >
+      <NButton size="small" :disabled="!canEdit" @click="emit('edit')">精译</NButton>
+      <NTooltip>
+        <template #trigger
+          ><NButton
+            quaternary
+            circle
+            size="small"
+            aria-label="本书词表"
+            @click="emit('open-glossary')"
+            ><template #icon><BookOpen :size="16" /></template></NButton
+        ></template>
+        本书词表
+      </NTooltip>
     </div>
   </header>
 </template>

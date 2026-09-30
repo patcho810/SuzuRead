@@ -1,14 +1,11 @@
 <script setup lang="ts">
+// 阅读页右侧面板的布局壳：宽度 + 左缘拖拽条，内容由默认插槽提供（ReaderView 直接放 AiChat）。
 import { toRef } from "vue";
-import AiChat from "../../assistant/components/AiChat.vue";
-import type { ChatMessage } from "../../assistant/composables/useAssistantConversation";
 import { useReaderPanelResize } from "../composables/useReaderPanelResize";
 import { READER_PANEL_MAX_WIDTH, READER_PANEL_MIN_WIDTH } from "../model/readerPanelSizing";
 
-const props = defineProps<{ messages: ChatMessage[]; width: number }>();
+const props = defineProps<{ width: number }>();
 const emit = defineEmits<{
-  (e: "ask", text: string): void;
-  (e: "close"): void;
   (e: "update:width", value: number): void;
 }>();
 const width = toRef(props, "width");
@@ -32,12 +29,9 @@ const { start, resizeWithKeyboard } = useReaderPanelResize({
       @pointerdown="start"
       @keydown="resizeWithKeyboard"
     />
-    <AiChat
-      class="panel-pane"
-      :messages="messages"
-      @ask="emit('ask', $event)"
-      @close="emit('close')"
-    />
+    <div class="panel-pane">
+      <slot />
+    </div>
   </aside>
 </template>
 
@@ -52,6 +46,8 @@ const { start, resizeWithKeyboard } = useReaderPanelResize({
 }
 .panel-pane {
   height: 100%;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
 }
 .panel-resizer {
   position: absolute;

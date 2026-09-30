@@ -7,6 +7,7 @@ use sqlx::SqlitePool;
 use crate::{ai::AiService, dictionary::DictionaryManager, error::Result};
 
 pub struct AppState {
+    pub books: crate::books::BookStore,
     pub pool: SqlitePool,
     pub ai: AiService,
     pub dictionaries: DictionaryManager,
@@ -17,6 +18,7 @@ impl AppState {
         let ai = AiService::new()?;
         let dictionaries = DictionaryManager::new(app_data_dir, pool.clone())?;
         Ok(Self {
+            books: crate::books::BookStore::new(app_data_dir, pool.clone()),
             pool,
             ai,
             dictionaries,

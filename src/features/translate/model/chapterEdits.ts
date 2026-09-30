@@ -354,10 +354,20 @@ export function injectTranslation(
 
   if (text.trim().length === 0) {
     sentence.translation = null;
-    patchSentenceState(next.editor, sentenceId, { translated: false, translationStale: false });
+    patchSentenceState(next.editor, sentenceId, {
+      translated: false,
+      translationStale: false,
+      translationImported: false,
+      reviewNeeded: false,
+    });
   } else {
     sentence.translation = { text, translator };
-    patchSentenceState(next.editor, sentenceId, { translated: true, translationStale: false });
+    patchSentenceState(next.editor, sentenceId, {
+      translated: translator === "human",
+      translationStale: false,
+      translationImported: false,
+      reviewNeeded: translator !== "human",
+    });
   }
   return next;
 }
@@ -530,5 +540,24 @@ export function setSentenceReviewNeeded(
   const block = findBlock(next.chapter, blockId);
   sentenceIndex(block, sentenceId);
   patchSentenceState(next.editor, sentenceId, { reviewNeeded });
+  return next;
+}
+
+/** Human confirmation changes review state, never the translation's origin. */
+export function confirmTranslation(
+  chapter: Chapter,
+  editor: EditorState,
+  blockId: string,
+  sentenceId: string,
+): EditResult {
+  const next = cloneState(chapter, editor);
+  const block = findBlock(next.chapter, blockId);
+  const sentence = block.sentences[sentenceIndex(block, sentenceId)];
+  if (sentence.translation?.text.trim())
+    patchSentenceState(next.editor, sentenceId, {
+      translated: true,
+      translationStale: false,
+      reviewNeeded: false,
+    });
   return next;
 }

@@ -20,9 +20,6 @@ use tauri::{
     Manager, Runtime, UriSchemeContext, UriSchemeResponder,
 };
 
-use srpkg_core::SafeZipReader;
-
-use crate::db::packages;
 use crate::state::AppState;
 
 /// 自定义协议 scheme 名（对应前端 `convertFileSrc(..., "srpkg")`）。
@@ -43,8 +40,8 @@ pub fn handle_srpkg_request<R: Runtime>(
             Ok((bytes, content_type)) => Response::builder()
                 .status(StatusCode::OK)
                 .header("Content-Type", content_type)
-                // 包内容不可变（同一 library_id 的字节固定），可放心长缓存。
-                .header("Cache-Control", "public, max-age=31536000, immutable")
+                // Book content is editable; revalidate assets when returning from the editor.
+                .header("Cache-Control", "no-cache")
                 .body(Cow::Owned(bytes))
                 .unwrap_or_else(|_| error_response(StatusCode::INTERNAL_SERVER_ERROR)),
             Err(status) => error_response(status),
@@ -89,27 +86,11 @@ async fn resolve<R: Runtime>(
     let state = app.state::<AppState>();
 
     // library_id → 内部存储路径（未知 id → 404）。
-    let file_path = packages::file_path(&state.pool, &library_id)
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-        .ok_or(StatusCode::NOT_FOUND)?;
-
-    let bytes = tokio::fs::read(&file_path)
+    let image_bytes = state
+        .books
+        .asset(&library_id, &entry)
         .await
         .map_err(|_| StatusCode::NOT_FOUND)?;
-
-    // 读 zip + 取 entry 是 CPU/阻塞活，放 blocking 线程，别占异步 runtime。
-    // read_entry 内部对 entry 名做 sanitize（拒 `..` / 绝对路径 / 反斜杠等）。
-    let entry_for_read = entry.clone();
-    let image_bytes = tauri::async_runtime::spawn_blocking(move || {
-        let mut reader = SafeZipReader::open(bytes).map_err(|_| StatusCode::NOT_FOUND)?;
-        reader
-            .read_entry(&entry_for_read)
-            .map_err(|_| StatusCode::FORBIDDEN)? // sanitize 失败 / 超限 → 拒绝
-            .ok_or(StatusCode::NOT_FOUND)
-    })
-    .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)??;
 
     Ok((image_bytes, content_type_for(&entry)))
 }

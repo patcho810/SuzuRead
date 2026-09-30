@@ -69,7 +69,7 @@ export interface DictionaryLookupEntry {
 }
 
 export type LookupWordResult =
-  | { status: "ok"; entries: DictionaryLookupEntry[] }
+  | { status: "ok"; entries: DictionaryLookupEntry[]; source?: string }
   | { status: "not_found" }
   | { status: "missing_dictionary"; language: string; kind: "lexicon" }
   | { status: "unsupported_language"; language: string };
@@ -77,6 +77,22 @@ export type LookupWordResult =
 export function listDictionaryResources(): Promise<DictionaryResource[]> {
   return invoke("list_dictionary_resources");
 }
+
+export interface LanguageCapability {
+  language: string;
+  name: string;
+  tokenizer: ResourceCapability;
+  lexicon: ResourceCapability;
+}
+export interface ResourceCapability {
+  status: "ready" | "missing" | "unsupported";
+  name: string;
+  resourceId: string | null;
+}
+export const getLanguageCapabilities = (): Promise<LanguageCapability[]> =>
+  invoke("get_language_capabilities");
+export const installLocalDictionary = (): Promise<DictionaryResource | null> =>
+  invoke("install_local_dictionary");
 
 export function refreshDictionaryCatalog(): Promise<DictionaryResource[]> {
   return invoke("refresh_dictionary_catalog");

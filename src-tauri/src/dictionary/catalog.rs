@@ -88,6 +88,7 @@ pub(super) fn validate_entry(entry: &DictionaryCatalogEntry) -> Result<()> {
         (entry.kind, entry.engine.as_str(), entry.language.as_str()),
         (ResourceKind::Tokenizer, "lindera-ipadic", "ja")
             | (ResourceKind::Lexicon, "jmdict-sqlite", "ja")
+            | (ResourceKind::Lexicon, "ecdict-sqlite", "en")
     );
     if !supported {
         return Err(AppError::Other(format!(

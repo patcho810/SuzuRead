@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import {
   NAlert,
   NButton,
@@ -13,6 +13,7 @@ import {
 } from "naive-ui";
 import { CheckCircle2, Download, ExternalLink, RefreshCw, Trash2, X } from "@lucide/vue";
 import type { DictionaryResource } from "../../../api/dictionary";
+import { installLocalDictionary } from "../../../api/dictionary";
 import { openExternalUrl } from "../../../platform/externalLinks";
 import { formatBytes, phaseLabel, progressPercent, resourceAction } from "../dictionaryView";
 import { useDictionaryResources } from "../composables/useDictionaryResources";
@@ -24,6 +25,21 @@ defineEmits<{ (event: "update:open", value: boolean): void }>();
 const dialog = useDialog();
 const message = useMessage();
 const dictionaries = useDictionaryResources();
+const localInstalling = ref(false);
+async function installLocal() {
+  localInstalling.value = true;
+  try {
+    const result = await installLocalDictionary();
+    if (result) {
+      await dictionaries.reload();
+      message.success("英语词典已安装，可离线查询");
+    }
+  } catch (cause) {
+    message.error(`安装失败：${String(cause)}`);
+  } finally {
+    localInstalling.value = false;
+  }
+}
 
 const tokenizers = computed(() =>
   dictionaries.resources.value.filter((r) => r.kind === "tokenizer"),
@@ -105,6 +121,8 @@ onBeforeUnmount(dictionaries.dispose);
       </NTooltip>
     </template>
 
+    <p>英语词边界切分已内置。安装 ECDICT 后可离线查询英汉释义和音标。</p>
+    <NButton :loading="localInstalling" @click="installLocal">安装本地 ECDICT 词典包</NButton>
     <NAlert
       v-if="dictionaries.catalogError.value"
       type="warning"

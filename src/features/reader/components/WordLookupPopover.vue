@@ -1,25 +1,26 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, type CSSProperties } from "vue";
-import { BookOpen, ExternalLink, Settings, X } from "@lucide/vue";
+import { BookOpen, ExternalLink, Pencil, Settings, Sparkles, X } from "@lucide/vue";
 import type { DictionaryLookupState } from "../composables/useDictionaryLookup";
 import type { TokenAnchor } from "../types";
+import type { BookTerm } from "../../../api/readings";
+import DictionaryResults from "./DictionaryResults.vue";
 
-const props = defineProps<{ state: DictionaryLookupState; anchor: TokenAnchor }>();
-const emit = defineEmits<{ (e: "close"): void; (e: "settings"): void }>();
+const props = defineProps<{
+  state: DictionaryLookupState;
+  anchor: TokenAnchor;
+  bookTerm?: BookTerm | null;
+  canCorrect?: boolean;
+}>();
+const emit = defineEmits<{
+  (e: "close"): void;
+  (e: "settings"): void;
+  /** 让 AI 结合所在句解释这个词。 */
+  (e: "ask-ai"): void;
+  (e: "correct-reading"): void;
+}>();
 const root = ref<HTMLElement | null>(null);
 let listenerTimer: ReturnType<typeof setTimeout> | null = null;
-
-const languageNames: Record<string, string> = {
-  eng: "英语",
-  dut: "荷兰语",
-  fre: "法语",
-  ger: "德语",
-  hun: "匈牙利语",
-  rus: "俄语",
-  slv: "斯洛文尼亚语",
-  spa: "西班牙语",
-  swe: "瑞典语",
-};
 
 const position = computed<CSSProperties>(() => {
   const width = Math.min(360, window.innerWidth - 24);
@@ -74,6 +75,11 @@ onBeforeUnmount(() => {
       </header>
 
       <div class="word-body">
+        <div v-if="bookTerm" class="book-term">
+          <strong>本书词表</strong>
+          <p v-if="bookTerm.gloss">{{ bookTerm.gloss }}</p>
+          <p v-if="bookTerm.note">{{ bookTerm.note }}</p>
+        </div>
         <div
           v-if="state.status === 'loading'"
           class="word-loading"
@@ -85,7 +91,7 @@ onBeforeUnmount(() => {
 
         <div v-else-if="state.status === 'missing_dictionary'" class="word-state">
           <BookOpen :size="22" />
-          <strong>尚未安装 JMdict</strong>
+          <strong>尚未安装释义词典</strong>
           <p>安装离线释义资源后即可点词查询。</p>
           <button type="button" @click="emit('settings')">
             <Settings :size="14" />打开语言资源
@@ -93,13 +99,13 @@ onBeforeUnmount(() => {
         </div>
 
         <div v-else-if="state.status === 'not_found'" class="word-state">
-          <strong>JMdict 未收录这个词</strong>
-          <p>可以尝试点击其他词形，或在右侧询问上下文含义。</p>
+          <strong>词典未收录这个词</strong>
+          <p>可以尝试点击其他词形，或点下方「问 AI」结合上下文解释。</p>
         </div>
 
         <div v-else-if="state.status === 'unsupported_language'" class="word-state">
           <strong>暂不支持这种语言</strong>
-          <p>当前离线查词仅支持日语。</p>
+          <p>该语言尚未接入离线词典，可结合上下文询问 AI。</p>
         </div>
 
         <div v-else-if="state.status === 'error'" class="word-state word-state--error">
@@ -114,32 +120,49 @@ onBeforeUnmount(() => {
             >
             <span v-if="state.token?.pos">{{ state.token.pos }}</span>
           </div>
-          <article v-for="entry in state.entries" :key="entry.sequence" class="entry">
-            <header>
-              <div>
-                <strong>{{ entry.headwords.join("・") }}</strong
-                ><span>{{ entry.readings.join("・") }}</span>
-              </div>
-              <em v-if="entry.common">常用</em>
-            </header>
-            <ol>
-              <li v-for="(sense, index) in entry.senses" :key="`${entry.sequence}-${index}`">
-                <small v-if="sense.pos.length">{{ sense.pos.join(" / ") }}</small>
-                <p v-for="gloss in sense.glosses" :key="`${gloss.language}-${gloss.text}`">
-                  {{ gloss.text }}
-                  <span>{{ languageNames[gloss.language] ?? gloss.language }}</span>
-                </p>
-              </li>
-            </ol>
-          </article>
+          <DictionaryResults :entries="state.entries" :source="state.source" />
         </div>
       </div>
-      <footer><ExternalLink :size="12" /> JMdict 离线数据</footer>
+      <footer>
+        <span class="word-source"
+          ><ExternalLink :size="12" /> {{ state.source ?? "离线词典" }}</span
+        >
+        <button
+          v-if="state.token && state.sentence"
+          type="button"
+          class="ask-ai-btn"
+          @click="emit('ask-ai')"
+        >
+          <Sparkles :size="12" />问 AI
+        </button>
+        <button
+          v-if="canCorrect && state.token"
+          type="button"
+          class="ask-ai-btn"
+          @click="emit('correct-reading')"
+        >
+          <Pencil :size="12" />修正读音
+        </button>
+      </footer>
     </section>
   </Teleport>
 </template>
 
 <style scoped>
+.book-term {
+  padding: 12px 0;
+  margin-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+}
+.book-term strong {
+  color: var(--accent);
+}
+.book-term p {
+  margin: 6px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .word-popover {
   position: fixed;
   z-index: var(--z-popover);
@@ -384,13 +407,42 @@ onBeforeUnmount(() => {
 .word-popover footer {
   flex: 0 0 auto;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: space-between;
   gap: 6px;
   border-top: 1px solid var(--border);
   padding: 8px 16px;
   color: var(--text-faint);
   font: 10px var(--font-label);
   background: var(--surface);
+}
+
+.word-source {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.ask-ai-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 4px 10px;
+  color: var(--accent);
+  background: var(--accent-soft);
+  font: 600 11.5px var(--font-ui);
+  cursor: pointer;
+  transition: all var(--transition-base);
+}
+
+.ask-ai-btn:hover {
+  color: #ffffff;
+  background: var(--accent);
 }
 
 @media (prefers-reduced-motion: reduce) {

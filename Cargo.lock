@@ -4646,6 +4646,7 @@ dependencies = [
  "lindera",
  "srpkg-core",
  "thiserror 1.0.69",
+ "unicode-normalization",
 ]
 
 [[package]]
@@ -4743,6 +4744,7 @@ dependencies = [
  "tauri-plugin-opener",
  "thiserror 1.0.69",
  "tokio",
+ "tokio-util",
  "unicode-normalization",
  "uuid",
  "zip",

@@ -4,7 +4,9 @@ import { resolveActiveNav, TOPBAR_MENU_COMMANDS } from "./appShell";
 describe("application shell navigation", () => {
   it("keeps child workspaces associated with their parent navigation item", () => {
     expect(resolveActiveNav("reader")).toBe("library");
-    expect(resolveActiveNav("translate")).toBe("projects");
+    expect(resolveActiveNav("translate")).toBe("library");
+    expect(resolveActiveNav("projects")).toBe("library");
+    expect(resolveActiveNav("dictionary")).toBe("dictionary");
     expect(resolveActiveNav("settings")).toBe("settings");
     expect(resolveActiveNav("about")).toBe("about");
     expect(resolveActiveNav("missing")).toBe("");

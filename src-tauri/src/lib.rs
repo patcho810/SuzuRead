@@ -1,16 +1,18 @@
 //! SuzuRead 应用入口。
 //!
 //! 启动时解析 app_data_dir → 初始化 SQLite 连接池并跑迁移 → 注入 AppState。
-//! W4 已加入 OpenAI-compatible 配置、系统 keyring 与连接测试。
+//! AI 已接入 OpenAI-compatible 配置、系统 keyring、连接测试与流式对话（Channel）。
 
 mod ai;
 mod asset;
+mod books;
 mod commands;
 mod db;
 mod dictionary;
 mod editor;
 mod error;
 mod lexicon;
+mod lexicon_en;
 mod state;
 
 use tauri::Manager;
@@ -45,10 +47,29 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::health_check,
+            commands::books::list_books,
+            commands::books::get_book,
+            commands::books::book_for_project,
+            commands::books::prepare_book_import,
+            commands::books::commit_book_import,
+            commands::books::cancel_book_import,
+            commands::books::set_book_word_mode,
+            commands::readings::get_book_readings,
+            commands::readings::save_book_term,
+            commands::readings::delete_book_term,
+            commands::readings::save_reading_correction,
+            commands::readings::delete_reading_correction,
+            commands::history::record_query_history,
+            commands::history::list_query_history,
+            commands::history::delete_query_history,
             commands::ai::get_ai_settings,
             commands::ai::save_ai_settings,
             commands::ai::test_ai_connection,
+            commands::ai::stream_ai_chat,
+            commands::ai::cancel_ai_chat,
             commands::dictionary::list_dictionary_resources,
+            commands::dictionary::get_language_capabilities,
+            commands::dictionary::install_local_dictionary,
             commands::dictionary::refresh_dictionary_catalog,
             commands::dictionary::install_dictionary,
             commands::dictionary::cancel_dictionary_install,
@@ -76,3 +97,5 @@ pub fn run() {
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
+#[cfg(test)]
+mod test_support;

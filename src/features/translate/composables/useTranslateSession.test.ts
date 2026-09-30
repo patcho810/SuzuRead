@@ -34,6 +34,44 @@ describe("translate session", () => {
     vi.clearAllMocks();
   });
 
+  it("keeps the current chapter and dirty edits when persistence fails", async () => {
+    const chapter: Chapter = {
+      chapter_id: "ch-1",
+      blocks: [
+        {
+          id: "b1",
+          type: "paragraph",
+          image: null,
+          translation: null,
+          notes: [],
+          gap_before: 0,
+          sentences: [
+            {
+              id: "s1",
+              text: "猫",
+              tokens: [],
+              translation: null,
+              indent: false,
+              line_start: true,
+            },
+          ],
+        },
+      ],
+    };
+    vi.mocked(projectApi.loadProject).mockResolvedValue({ manifest, editor: emptyEditorState() });
+    vi.mocked(projectApi.loadProjectChapter).mockResolvedValue(chapter);
+    vi.mocked(projectApi.saveProjectChapter).mockRejectedValue(new Error("disk unavailable"));
+    const session = useTranslateSession();
+    await session.open("project-1");
+    session.injectTranslation("b1", "s1", "小猫");
+    await expect(session.loadChapterFile("chapter-2.json")).rejects.toThrow("保存失败");
+    expect(session.currentChapterFile).toBe("chapter-1.json");
+    expect(session.chapter?.blocks[0].sentences[0].translation?.text).toBe("小猫");
+    expect(session.dirty).toBe(true);
+    expect(projectApi.loadProjectChapter).toHaveBeenCalledTimes(1);
+    session.reset();
+  });
+
   it("restores the saved chapter and keeps each page session isolated", async () => {
     const editor = emptyEditorState();
     editor.currentPosition = { chapterFile: "chapter-2.json", blockId: null, sentenceId: null };

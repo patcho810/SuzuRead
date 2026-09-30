@@ -149,15 +149,3 @@ pub async fn touch_last_opened(pool: &SqlitePool, library_id: &str) -> Result<()
         .await?;
     Ok(())
 }
-
-/// 删除一条包记录，返回其内部存储文件路径（供调用方删磁盘文件）。
-///
-/// `reading_progress` / `history` 通过外键级联或置空自动处理。
-pub async fn delete(pool: &SqlitePool, library_id: &str) -> Result<Option<String>> {
-    let path = file_path(pool, library_id).await?;
-    sqlx::query("DELETE FROM packages WHERE library_id = ?")
-        .bind(library_id)
-        .execute(pool)
-        .await?;
-    Ok(path)
-}

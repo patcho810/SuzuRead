@@ -1,13 +1,16 @@
 //! Tauri 命令层 —— 前端唯一的后端入口。
 //!
 //! 健康检查、AI 设置、包 / 工程 / 进度与词典操作均从这里注册。
-//! history 命令在后续周次接入。
+//! 查询历史通过独立命令归档、分页读取与删除。
 
 pub mod ai;
+pub mod books;
 pub mod dictionary;
+pub mod history;
 pub mod package;
 pub mod progress;
 pub mod project;
+pub mod readings;
 
 use serde::Serialize;
 

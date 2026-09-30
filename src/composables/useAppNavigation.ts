@@ -13,7 +13,7 @@ export function useAppNavigation() {
 
   /**
    * 为什么这样实现 (当前高亮 Nav Key 求解)：
-   * 子页面（如阅读器 `/reader/:id`、翻译编辑器 `/translate/:id`）概念上归属于两大主区域（书架与工程）。
+   * 阅读器 `/reader/:id` 和翻译编辑器 `/translate/:id` 都属于书架中同一本书。
    * 采用在 router/index.ts 中声明 `meta.activeNav` 的方案，组件可直接解耦读取；
    * 避免了在导航栏手写 `if(name === 'reader') return 'library'` 式的硬编码分支，符合开闭原则（OCP）。
    */

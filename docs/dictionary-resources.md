@@ -4,6 +4,18 @@ SuzuRead does not bundle production dictionaries. The desktop backend downloads 
 from the project's independent GitHub Release channel and stores them under the application data
 directory.
 
+English word boundaries are built in. ECDICT is now available as a local ZIP resource using the
+same managed resource store, installation validation, rollback and removal. Use Settings →
+语言资源 → 安装本地 ECDICT 词典包. The first English artifact has 770,611 entries and has passed a
+real install/reopen/offline golden test; it has **not** been published to an online release/catalog.
+See [the ECDICT builder](../tools/ecdict-pack/README.md) for the pinned source, license, checksum
+and reproduction command. English ZIPs contain `ecdict.sqlite3`, `SOURCE.json`, and `LICENSE.txt`.
+
+`get_language_capabilities` reports tokenizer and lexicon separately. Manual lookup does not
+require tokenization. Lookup returns the dictionary source and distinguishes absent words,
+missing dictionaries, unsupported languages and runtime failures; dictionary output and AI
+output are displayed separately.
+
 ## Package layout
 
 Tokenizer ZIPs contain these files at their root:

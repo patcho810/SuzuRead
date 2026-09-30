@@ -1,6 +1,8 @@
 import { reactive, ref } from "vue";
 import { lookupWord, type DictionaryLookupEntry } from "../../../api/dictionary";
 import type { Sentence, Token } from "../../../types/srpkg";
+import { archiveResult, type QueryArchive } from "../../history/queryArchive";
+import { newRequestId } from "../../assistant/model/chatRequest";
 
 export type DictionaryLookupStatus =
   | "idle"
@@ -12,6 +14,7 @@ export type DictionaryLookupStatus =
   | "error";
 
 export interface DictionaryLookupState {
+  source?: string | null;
   status: DictionaryLookupStatus;
   token: Token | null;
   sentence: Sentence | null;
@@ -27,7 +30,7 @@ export interface DictionaryHistoryItem {
   state: Omit<DictionaryLookupState, "error">;
 }
 
-export function useDictionaryLookup() {
+export function useDictionaryLookup(archive?: QueryArchive) {
   const state = reactive<DictionaryLookupState>({
     status: "idle",
     token: null,
@@ -46,11 +49,14 @@ export function useDictionaryLookup() {
     sentence: Sentence,
   ) {
     const currentRequest = ++requestId;
+    const source = archive ? { ...archive.source(sentence.id), sentenceId: sentence.id } : null;
+    const archiveId = newRequestId();
     Object.assign(state, {
       status: "loading" as const,
       token,
       sentence,
       entries: [],
+      source: null,
       error: null,
     });
     try {
@@ -65,6 +71,26 @@ export function useDictionaryLookup() {
       if (result.status === "ok") {
         state.status = "ready";
         state.entries = result.entries;
+        state.source = result.source ?? null;
+        const translation = result.entries
+          .map(
+            (entry) =>
+              `${entry.headwords.join(" / ")}（${entry.readings.join(" / ")}）\n${entry.senses.map((sense) => sense.glosses.map((gloss) => gloss.text).join("；")).join("\n")}`,
+          )
+          .join("\n\n");
+        if (archive && source && translation.trim()) {
+          archiveResult(archive, {
+            requestId: archiveId,
+            kind: "word",
+            origin: "dictionary",
+            text: token.surface,
+            lang: language,
+            context: sentence.text,
+            translation,
+            phonetic: token.phonetic,
+            source,
+          });
+        }
       } else {
         state.status = result.status;
       }
@@ -98,6 +124,7 @@ export function useDictionaryLookup() {
           token: state.token,
           sentence: state.sentence,
           entries: state.entries,
+          source: state.source,
         },
       },
       ...history.value.filter(

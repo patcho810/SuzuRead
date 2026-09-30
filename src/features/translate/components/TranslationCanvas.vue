@@ -4,11 +4,26 @@ import { AlertTriangle, Check } from "@lucide/vue";
 import type { Chapter, Sentence } from "../../../types/srpkg";
 import type { EditorState } from "../../../types/editor";
 import { buildTranslationRows } from "../model/translationRows";
+import { sentenceParts } from "../../reader/utils/sentenceParts";
 
-const props = defineProps<{ chapter: Chapter; editor: EditorState }>();
+const props = defineProps<{
+  chapter: Chapter;
+  editor: EditorState;
+  sourceLang?: string;
+  targetLang?: string;
+}>();
+const languageName = (lang?: string) =>
+  ({ ja: "日语", en: "英语", zh: "中文" })[
+    lang?.toLowerCase().split(/[-_]/)[0] as "ja" | "en" | "zh"
+  ] ??
+  lang ??
+  "";
 const emit = defineEmits<{
   (e: "save-translation", blockId: string, sentenceId: string, text: string): void;
   (e: "toggle-sentence-review", blockId: string, sentenceId: string, reviewNeeded: boolean): void;
+  (e: "confirm-translation", blockId: string, sentenceId: string): void;
+  /** 选中行变化（含切章后默认选中首句），供 AI 面板取当前句。 */
+  (e: "select-sentence", selection: { blockId: string; sentenceId: string } | null): void;
 }>();
 
 const drafts = reactive<Record<string, string>>({});
@@ -24,6 +39,17 @@ function resetDrafts() {
 }
 
 watch(() => props.chapter.chapter_id, resetDrafts, { immediate: true });
+// The parent only changes persisted translations through edits/undo/AI application.
+// Reconcile those values without discarding drafts on unrelated glossary changes.
+watch(
+  () =>
+    sentences.value.map(({ sentence }) => [sentence.id, sentence.translation?.text ?? ""] as const),
+  (next, old) => {
+    const previous = new Map(old);
+    for (const [id, text] of next) if (previous.get(id) !== text) drafts[id] = text;
+  },
+);
+watch(selected, (value) => emit("select-sentence", value), { immediate: true });
 
 function sentenceState(sentenceId: string) {
   return props.editor.sentences[sentenceId];
@@ -55,8 +81,8 @@ defineExpose({ commitActive, selectSentence });
 <template>
   <div class="translation-canvas">
     <header class="canvas-head">
-      <span>日文原文</span>
-      <span>简体中文</span>
+      <span>{{ languageName(sourceLang) }}原文</span>
+      <span>{{ languageName(targetLang) }}译文</span>
     </header>
 
     <section
@@ -82,7 +108,13 @@ defineExpose({ commitActive, selectSentence });
       >
         <div class="source-cell" @click="selectSentence(block.id, sentence.id)">
           <span class="sentence-id">{{ sentence.id }}</span>
-          <p>{{ sentence.text || "空句" }}</p>
+          <p>
+            <template v-for="(part, index) in sentenceParts(sentence)" :key="index"
+              ><ruby v-if="part.kind === 'token' && part.token.phonetic"
+                >{{ part.text }}<rt>{{ part.token.phonetic }}</rt></ruby
+              ><template v-else>{{ part.text }}</template></template
+            >{{ sentence.text ? "" : "空句" }}
+          </p>
         </div>
 
         <div class="target-cell">
@@ -98,7 +130,35 @@ defineExpose({ commitActive, selectSentence });
             @keydown.meta.enter.prevent="commit(block.id, sentence)"
           />
           <div class="row-status">
-            <span v-if="sentenceState(sentence.id)?.translated"><Check :size="12" />已译</span>
+            <span v-if="!sentence.translation?.text.trim()">未译</span>
+            <span
+              v-else-if="
+                sentenceState(sentence.id)?.translated &&
+                !sentenceState(sentence.id)?.translationStale &&
+                !sentenceState(sentence.id)?.reviewNeeded
+              "
+              ><Check :size="12" />已确认</span
+            >
+            <button
+              v-else
+              type="button"
+              @click="
+                commit(block.id, sentence);
+                emit('confirm-translation', block.id, sentence.id);
+              "
+            >
+              待复核 · 确认译文
+            </button>
+            <small v-if="sentence.translation"
+              >{{ sentenceState(sentence.id)?.translationImported ? "包内译文 · " : ""
+              }}{{
+                sentence.translation.translator === "ai"
+                  ? "AI 生成"
+                  : sentence.translation.translator === "mt"
+                    ? "机器翻译"
+                    : "人工译文"
+              }}</small
+            >
             <button
               v-if="
                 sentenceState(sentence.id)?.translationStale ||
@@ -206,6 +266,10 @@ defineExpose({ commitActive, selectSentence });
   font-size: 16.5px;
   font-weight: 500;
   line-height: 1.8;
+}
+rt {
+  font-size: 0.6em;
+  color: var(--r-text-dim);
 }
 
 .sentence-row--heading .source-cell p {

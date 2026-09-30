@@ -53,6 +53,7 @@ pub mod registry {
     /// 天然可 clone/共享；将来加插件时也不必换签名。
     pub fn load(lang: &str, _dictionary_dir: &Path) -> LangResult<Option<Arc<dyn Tokenizer>>> {
         match primary_subtag(lang).as_str() {
+            "en" => Ok(Some(Arc::new(crate::en::EnglishTokenizer))),
             #[cfg(feature = "ja")]
             "ja" => Ok(Some(Arc::new(
                 crate::ja::JaLinderaTokenizer::from_dictionary_dir(_dictionary_dir)?,
@@ -63,7 +64,8 @@ pub mod registry {
 
     /// 是否内置了某语言的分词器（不加载词典，仅查表）。UI 灰化按钮用。
     pub fn is_supported(lang: &str) -> bool {
-        matches!(primary_subtag(lang).as_str(), "ja" if cfg!(feature = "ja"))
+        primary_subtag(lang) == "en"
+            || matches!(primary_subtag(lang).as_str(), "ja" if cfg!(feature = "ja"))
     }
 
     fn primary_subtag(lang: &str) -> String {

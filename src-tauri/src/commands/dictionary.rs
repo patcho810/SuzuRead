@@ -1,10 +1,46 @@
 use tauri::{AppHandle, State};
+use tauri_plugin_dialog::DialogExt;
 
 use crate::{
     dictionary::{DictionaryResource, LookupWordResult, TokenizeTextResult, TokenizeTextsResult},
     error::Result,
     state::AppState,
 };
+
+#[tauri::command]
+pub async fn get_language_capabilities(
+    state: State<'_, AppState>,
+) -> Result<Vec<crate::dictionary::LanguageCapability>> {
+    state.dictionaries.capabilities().await
+}
+
+#[tauri::command]
+pub async fn install_local_dictionary(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<DictionaryResource>> {
+    let picker = app.clone();
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        picker
+            .dialog()
+            .file()
+            .add_filter("ECDICT resource", &["zip"])
+            .blocking_pick_file()
+    })
+    .await
+    .map_err(|e| crate::error::AppError::Other(e.to_string()))?;
+    let Some(picked) = picked else {
+        return Ok(None);
+    };
+    let path = picked
+        .into_path()
+        .map_err(|e| crate::error::AppError::Other(e.to_string()))?;
+    state
+        .dictionaries
+        .install_local_english(&app, &path)
+        .await
+        .map(Some)
+}
 
 #[tauri::command]
 pub async fn list_dictionary_resources(

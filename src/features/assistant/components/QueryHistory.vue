@@ -1,6 +1,5 @@
 <script setup lang="ts">
-// 查询历史列表：点词/句后追加的记录。目前是内存态（切章即清），
-// 落库同步到词库/历史表留后续接入（W4/W5）。
+// 当前会话的查询摘要；完整的已归档结果由独立历史页读取 SQLite。
 import type { QueryItem } from "../composables/useAssistantConversation";
 
 defineProps<{
@@ -13,13 +12,13 @@ defineProps<{
     <div class="history-head">
       <div>
         <strong>查询记录 · {{ items.length }}</strong>
-        <span>稍后会同步到词库和历史表</span>
+        <span>本次会话中的句与词</span>
       </div>
-      <button type="button" aria-label="刷新查询记录">↻</button>
+      <RouterLink class="history-all" :to="{ name: 'history' }">全部历史</RouterLink>
     </div>
 
     <div v-if="items.length === 0" class="history-empty">
-      点击正文里的词或句子，记录会出现在这里。
+      在 AI 面板里解析句子或词语后，记录会出现在这里。
     </div>
     <ul v-else class="history-list">
       <li v-for="item in items" :key="item.id">
@@ -51,6 +50,12 @@ defineProps<{
   color: var(--r-text-dim, #c7c3b8);
 }
 
+.history-all {
+  flex-shrink: 0;
+  color: var(--r-accent);
+  font-size: 12px;
+}
+
 .history-head div {
   display: flex;
   flex-direction: column;
@@ -62,17 +67,6 @@ defineProps<{
 .history-list aside span {
   color: var(--r-text-faint, #8f8c84);
   font-size: 12px;
-}
-
-.history-head button {
-  width: 30px;
-  height: 30px;
-  border: 1px solid var(--r-input-border, #505148);
-  border-radius: 10px;
-  color: var(--r-text, #f3f1ea);
-  background: var(--r-input-bg, #262824);
-  font-size: 20px;
-  cursor: pointer;
 }
 
 .history-empty {

@@ -68,8 +68,8 @@ onBeforeUnmount(() => {
         <button type="button" role="menuitem" @click="run(() => emit('navigate', 'library'))">
           书架
         </button>
-        <button type="button" role="menuitem" @click="run(() => emit('navigate', 'projects'))">
-          翻译工程
+        <button type="button" role="menuitem" @click="run(() => emit('navigate', 'dictionary'))">
+          词典
         </button>
         <button type="button" role="menuitem" @click="run(() => emit('navigate', 'history'))">
           历史

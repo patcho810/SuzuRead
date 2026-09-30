@@ -9,6 +9,7 @@ import {
   deleteSentence,
   editSentenceText,
   injectTranslation,
+  confirmTranslation,
   insertBlock,
   insertSentence,
   mergeBlocks,
@@ -63,6 +64,26 @@ function imageBlock(id: string): Block {
 function chapter(blocks: Block[]): Chapter {
   return { chapter_id: "ch001", blocks };
 }
+
+describe("translation source and confirmation", () => {
+  it("AI stays AI after confirmation and imported source stays imported", () => {
+    const ch = chapter([textBlock("b1", [sent("s1", "猫")])]);
+    const ai = injectTranslation(ch, emptyEditorState(), "b1", "s1", "猫", "ai");
+    expect(ai.editor.sentences.s1.translated).toBe(false);
+    expect(ai.editor.sentences.s1.reviewNeeded).toBe(true);
+    ai.editor.sentences.s1.translationImported = true;
+    const confirmed = confirmTranslation(ai.chapter, ai.editor, "b1", "s1");
+    expect(confirmed.chapter.blocks[0].sentences[0].translation?.translator).toBe("ai");
+    expect(confirmed.editor.sentences.s1).toMatchObject({
+      translated: true,
+      reviewNeeded: false,
+      translationImported: true,
+    });
+    const edited = injectTranslation(confirmed.chapter, confirmed.editor, "b1", "s1", "小猫");
+    expect(edited.editor.sentences.s1.translationImported).toBe(false);
+    expect(edited.chapter.blocks[0].sentences[0].translation?.translator).toBe("human");
+  });
+});
 
 /** 收集章内所有 sentence/block id，供唯一性断言。 */
 function allIds(ch: Chapter): string[] {

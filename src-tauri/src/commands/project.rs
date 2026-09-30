@@ -25,7 +25,6 @@ use srpkg_core::manifest::{BlockType, Chapter, Manifest};
 use srpkg_core::reader::sanitize_entry_name;
 use srpkg_core::{validate, PackageBuilder, SafeZipReader};
 
-use crate::commands::package::{self, ImportResult};
 use crate::db::packages::PackageRecord;
 use crate::db::projects::{self, NewProject, ProjectRecord};
 use crate::editor::{EditorState, ValidationIssue};
@@ -75,14 +74,13 @@ fn project_dir(app: &AppHandle, project_id: &str) -> Result<PathBuf> {
 
 /// 跨平台「尽量原子」的覆盖写：写临时文件 → 覆盖到目标名。
 ///
-/// Windows 上 `rename` 目标已存在通常会失败（不像 Unix 覆盖），故先删旧文件再 rename。
-/// 这不是真原子替换（`ReplaceFile` / `MoveFileEx` 语义后续再做），但避免了「写一半崩溃
-/// 留下半个文件」——临时文件写完整后才替换。目标不存在（首次写）时无删除动作。
+/// Rust rename replaces an existing file on Windows and Unix. Never delete the
+/// destination first: replacement failure must leave the previous content intact.
 async fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
     let tmp = match path.file_name() {
         Some(name) => {
             let mut t = name.to_os_string();
-            t.push(".tmp");
+            t.push(format!(".{}.tmp", uuid::Uuid::new_v4()));
             path.with_file_name(t)
         }
         None => {
@@ -93,8 +91,6 @@ async fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
         }
     };
     tokio::fs::write(&tmp, bytes).await?;
-    // 目标已存在时先删（Windows rename 不覆盖）。删失败忽略：不存在时本就无需删。
-    let _ = tokio::fs::remove_file(path).await;
     if let Err(e) = tokio::fs::rename(&tmp, path).await {
         // rename 失败：清理临时文件，避免遗留。
         let _ = tokio::fs::remove_file(&tmp).await;
@@ -244,14 +240,24 @@ pub async fn list_projects(state: State<'_, AppState>) -> Result<Vec<ProjectReco
 
 /// 载入工程：manifest（内容目录）+ editor sidecar（缺失用 Default 兜底）。
 #[tauri::command]
-pub async fn load_project(app: AppHandle, project_id: String) -> Result<ProjectBundle> {
+pub async fn load_project(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    project_id: String,
+) -> Result<ProjectBundle> {
+    if state.books.project_book_id(&project_id).await?.is_none() {
+        state.books.list().await?;
+    }
     let manifest = read_manifest(&app, &project_id).await?;
     // editor.json 缺失（老工程 / 手删）用 Default 兜底，不报错。
     let editor_path = project_dir(&app, &project_id)?.join("editor.json");
-    let editor = match tokio::fs::read(&editor_path).await {
+    let mut editor: EditorState = match tokio::fs::read(&editor_path).await {
         Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_default(),
         Err(_) => EditorState::default(),
     };
+    if let Some(glossary) = state.books.glossary(&project_id).await? {
+        editor.glossary = glossary;
+    }
     Ok(ProjectBundle { manifest, editor })
 }
 
@@ -283,8 +289,24 @@ pub async fn save_project_chapter(
     let path = resolve_chapter_path(&app, &project_id, &manifest, &chapter_file)?;
 
     let issues = check_chapter_lenient(&chapter_file, &chapter);
-
+    let old: Chapter = read_json(&path).await?;
+    if old.chapter_id != chapter.chapter_id {
+        return Err(AppError::Other("章节标识不能修改".into()));
+    }
     write_json(&path, &chapter).await?;
+    if let Some(book_id) = state.books.project_book_id(&project_id).await? {
+        for sentence in old.blocks.iter().flat_map(|b| &b.sentences) {
+            if !chapter
+                .blocks
+                .iter()
+                .flat_map(|b| &b.sentences)
+                .any(|s| s.id == sentence.id && s.text == sentence.text)
+            {
+                sqlx::query("DELETE FROM reading_corrections WHERE library_id=? AND chapter_id=? AND sentence_id=?")
+                    .bind(&book_id).bind(&chapter.chapter_id).bind(&sentence.id).execute(&state.pool).await?;
+            }
+        }
+    }
     projects::touch_updated(&state.pool, &project_id).await?;
     Ok(issues)
 }
@@ -293,10 +315,15 @@ pub async fn save_project_chapter(
 #[tauri::command]
 pub async fn save_editor_state(
     app: AppHandle,
+    state: State<'_, AppState>,
     project_id: String,
     editor: EditorState,
 ) -> Result<()> {
     let path = project_dir(&app, &project_id)?.join("editor.json");
+    state
+        .books
+        .save_glossary(&project_id, &editor.glossary)
+        .await?;
     write_json(&path, &editor).await
 }
 
@@ -315,6 +342,11 @@ pub async fn update_project_meta(
     target_lang: String,
 ) -> Result<ProjectRecord> {
     let mut manifest = read_manifest(&app, &project_id).await?;
+    if crate::books::primary(&source_lang) != crate::books::primary(&manifest.source_lang) {
+        return Err(AppError::Other(
+            "已有书籍的原文语言不能直接修改；请在导入预览中确认语言，避免旧分词和修订错用".into(),
+        ));
+    }
     manifest.title = title.clone();
     manifest.authors = authors.clone();
     manifest.source_lang = source_lang.clone();
@@ -334,6 +366,10 @@ pub async fn update_project_meta(
         &target_lang,
     )
     .await?;
+    if let Some(book_id) = state.books.project_book_id(&project_id).await? {
+        sqlx::query("UPDATE packages SET title=?, authors_json=?, source_lang=?, target_lang=? WHERE library_id=?")
+            .bind(&title).bind(serde_json::to_string(&authors)?).bind(&source_lang).bind(&target_lang).bind(book_id).execute(&state.pool).await?;
+    }
     projects::get(&state.pool, &project_id)
         .await?
         .ok_or_else(|| AppError::Other(format!("project `{project_id}` not found after update")))
@@ -350,6 +386,9 @@ pub async fn delete_project(
     state: State<'_, AppState>,
     project_id: String,
 ) -> Result<()> {
+    if let Some(book_id) = state.books.project_book_id(&project_id).await? {
+        return state.books.delete(&book_id).await;
+    }
     let Some(dir_path) = projects::dir_path(&state.pool, &project_id).await? else {
         return Ok(()); // 无此工程：幂等返回。
     };
@@ -459,6 +498,10 @@ pub async fn export_project(
     }
 
     // 重建包：PackageBuilder 逐章 add_chapter，收集并写资产（草稿无图则跳过）。
+    state
+        .books
+        .snapshot_annotations(&project_id, &mut manifest)
+        .await?;
     let mut builder = PackageBuilder::new(&manifest)?;
     let mut assets: BTreeSet<String> = BTreeSet::new();
     if let Some(cover) = &manifest.cover {
@@ -475,6 +518,7 @@ pub async fn export_project(
         builder.add_chapter(file, chapter)?;
     }
     for asset in &assets {
+        sanitize_entry_name(asset)?;
         // 资产在工程目录内（相对路径已由 sanitize + builder 内部约束）。缺文件报错，不打悬空引用包。
         let asset_path = dir.join(asset);
         let asset_bytes = tokio::fs::read(&asset_path)
@@ -513,10 +557,13 @@ pub async fn export_project(
 
     // 可选：把内存字节直接入库（复用磁盘导入的校验 + 去重 + 复制逻辑）。
     let imported = if auto_import {
-        match package::import_bytes(&app, &state, bytes).await {
-            Ok(ImportResult { record, .. }) => Some(record),
-            Err(e) => return Err(e),
-        }
+        state.books.list().await?;
+        let book_id = state
+            .books
+            .project_book_id(&project_id)
+            .await?
+            .ok_or_else(|| AppError::Other("书籍映射缺失".into()))?;
+        Some(state.books.record(&book_id).await?.package)
     } else {
         None
     };
@@ -567,21 +614,6 @@ fn project_export_check(
 
     for (file, chapter) in chapters {
         for block in &chapter.blocks {
-            // 块级：人工打标待复核。
-            if editor
-                .blocks
-                .get(&block.id)
-                .is_some_and(|b| b.review_needed)
-            {
-                issues.push(ValidationIssue {
-                    chapter_file: file.clone(),
-                    block_id: block.id.clone(),
-                    sentence_id: None,
-                    code: "block_review_needed".into(),
-                    message: format!("块 `{}` 被标记为待复核", block.id),
-                });
-            }
-
             for sentence in &block.sentences {
                 // 空原文（草稿中间态，导出前必须补齐）。
                 if sentence.text.trim().is_empty() {
@@ -611,28 +643,7 @@ fn project_export_check(
                     });
                 }
 
-                // 原文已改，旧译文待复核。
-                if st.is_some_and(|s| s.translation_stale) {
-                    issues.push(ValidationIssue {
-                        chapter_file: file.clone(),
-                        block_id: block.id.clone(),
-                        sentence_id: Some(sentence.id.clone()),
-                        code: "translation_stale".into(),
-                        message: format!("句 `{}` 原文已改，译文待复核", sentence.id),
-                    });
-                }
-
-                // 句级人工打标待复核。
-                if st.is_some_and(|s| s.review_needed) {
-                    issues.push(ValidationIssue {
-                        chapter_file: file.clone(),
-                        block_id: block.id.clone(),
-                        sentence_id: Some(sentence.id.clone()),
-                        code: "sentence_review_needed".into(),
-                        message: format!("句 `{}` 被标记为待复核", sentence.id),
-                    });
-                }
-
+                // A snapshot can contain unreviewed translations. Export is not confirmation.
                 // tokens_stale 却声明 tokenized：自相矛盾。
                 if manifest.features.tokenized && st.is_some_and(|s| s.tokens_stale) {
                     issues.push(ValidationIssue {

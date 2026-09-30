@@ -1,5 +1,13 @@
 # SuzuRead Project Architecture
 
+## 2026-09-29 统一书籍更新
+
+书架统一使用 `BookRecord`；旧 `packages.library_id` 保持稳定，通过新 `books` 表关联一个 editable project。阅读、图片协议、精译访问同一份工程内容，词表以 SQLite `book_terms` 为真相。TXT / srpkg 导入拆为 Rust 原生选择与预览、配置确认两阶段；取消不入书架。旧包首次打开时迁移内容，旧工程首次列书时建立独立书籍身份，历史和续读 ID 保持。
+
+`get_language_capabilities` 向导入/阅读/独立词典页提供统一能力清单。日语继续使用 IPADIC/JMdict；英语词边界内置，ECDICT 是单独安装的 SQLite lexicon。点词和手动查询共用结果组件，AI 结果独立呈现。主导航为书架、词典、查询历史；`/projects` 兼容重定向至书架，旧精译深链仍有效。
+
+快照携带 `extensions.suzuread` 词表与读音修订，不自动继承“已确认”状态。详见 [统一书籍方案](unified-books.md) 与 [存储设计](../src-tauri/src/books/DESIGN.md)。以下旧分层介绍中“包内容只读”仅指原始导入 ZIP，不再指运行时书籍内容。
+
 这份文档用于快速理解当前 SuzuRead 项目的整体结构。真正代码目录在：
 
 ```text
@@ -23,7 +31,7 @@ W5  选区翻译、查询历史入库
 W6  CLI 打磨、错误状态、快捷键、文档
 ```
 
-当前代码状态：W2 已完成，W3 正在做阅读界面。
+当前代码状态（2026-09-29）：阅读器、翻译工程、离线分词/查词已实现；OpenAI-compatible 流式调用与查询历史持久化已接通。旧 W1–W6 是最初规划，最新进度见 [progress.md](progress.md)。
 
 ## 2. 技术栈
 
@@ -68,13 +76,16 @@ SuzuRead/
 
 ## 4. Rust Workspace
 
-根 `Cargo.toml` 声明三个 workspace member：
+根 `Cargo.toml` 声明六个 workspace member：
 
 ```text
 Cargo workspace
 ├─ crates/srpkg-core
+├─ crates/srpkg-lang
 ├─ src-tauri
-└─ tools/srpkg-cli
+├─ tools/srpkg-cli
+├─ tools/dictionary-pack
+└─ tools/jmdict-pack
 ```
 
 ### crates/srpkg-core
@@ -111,11 +122,15 @@ Tauri 应用后端。
 
 ```text
 lib.rs                 Tauri app 启动、插件、AppState、command 注册
-state.rs               AppState，目前持有 SqlitePool
+state.rs               AppState：SqlitePool、AiService、DictionaryManager
 error.rs               后端统一错误类型
 db/mod.rs              SQLite 初始化、迁移
 db/packages.rs         packages 表访问层
+db/history.rs          查询结果归档、字面搜索、游标分页与删除
+db/readings.rs         本书词表、读音纠错、按书籍隔离与事务替换
+db/projects.rs         翻译工程索引
 commands/package.rs    导入、列表、打开、读章、删除
+commands/readings.rs   修订命令、对照书包校验原文 UTF-16 位置
 migrations/*.sql       SQLite 表结构
 capabilities/*.json    Tauri 权限清单
 ```
@@ -193,8 +208,11 @@ NConfigProvider
 ```text
 /library             书架
 /reader/:libraryId   阅读页
+/projects            翻译工程列表
+/translate/:projectId 翻译工作台
 /history             历史
 /settings            设置
+/about               关于
 ```
 
 ### api/package.ts
@@ -226,7 +244,7 @@ samples/demo.srpkg
 
 ## 6. `.srpkg` 格式
 
-当前 spec 是 `2.0`。
+当前 spec 是 `2.1`，兼容旧 `2.0` 包。
 
 包结构：
 
@@ -365,9 +383,17 @@ settings
 
 ```text
 db/packages.rs
+db/progress.rs
+db/projects.rs
+db/dictionaries.rs
+db/settings.rs
+db/history.rs
+db/readings.rs
 ```
 
-其他表目前是为后续阶段预埋。
+`vocabulary` 与 `ai_cache` 仍是预留表。后续迁移另有 `projects`、词典资源索引；20260929000001 迁移为 `history` 补充工程来源、句子定位与幂等键。
+
+20260929000002 新增 `book_terms` 和 `reading_corrections`，按应用内 `library_id` 隔离，删除书籍时级联清理。它们是本地修订，不写回只读书包；详细决策和安全边界见 [读音纠错与词表](reading-corrections.md)。
 
 主要数据含义：
 
@@ -375,6 +401,8 @@ db/packages.rs
 packages           已导入书籍
 reading_progress   阅读进度
 history            查询 / 翻译历史
+book_terms         本书固定读音、译名与备注
+reading_corrections 句内特定位置的读音修正
 vocabulary         学习模块词库
 ai_cache           AI 结果缓存
 settings           非敏感设置 KV
@@ -446,21 +474,27 @@ image                       -> image placeholder
 读取 manifest
 读取章节
 原文 / 注音 / 双语切换
-本地 AI 问答壳
-本地查询历史壳
+reading_progress 续读
+包内图片资产显示
+设置页 AI 服务配置（OpenAI-compatible + keyring + 连接测试）
+真实 AI 流式对话（阅读页 / 翻译工程右侧面板，Channel 推送，可停止 / 重试）
+查词弹窗「问 AI」
+查词弹窗「修正读音」、本书词表管理、本地持久化与 AI 词表参考
+查询历史持久化：离线查词、AI 词/句解析、自由问答
+历史页搜索 / 分类 / 分页 / 展开回答 / 删除 / 回到来源
+翻译工程编辑 / 保存 / 撤销重做 / 术语表 / 导出
 ```
 
 尚未接入：
 
 ```text
-真实 AI provider
-流式 AI 回答
-history 表写入
-reading_progress 续读
-包内图片资产显示
+ai_cache 结果缓存
+完整多轮会话恢复
+任意拖选文字翻译
+多 provider（Anthropic / Ollama 原生 API）
 拖拽导入
-设置页 provider 管理
 学习模块
+一键逐句 AI 翻译、阅读包转可编辑工程、词表随包携带（见 AI 翻译工作流设计）
 ```
 
 ## 12. 常用命令
@@ -568,4 +602,3 @@ srpkg-core
   ↓
 produces .srpkg consumed by Tauri app
 ```
-
