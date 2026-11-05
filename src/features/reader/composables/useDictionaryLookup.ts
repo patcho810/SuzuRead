@@ -18,6 +18,7 @@ export interface DictionaryLookupState {
   status: DictionaryLookupStatus;
   token: Token | null;
   sentence: Sentence | null;
+  context?: string | null;
   entries: DictionaryLookupEntry[];
   error: string | null;
 }
@@ -48,13 +49,45 @@ export function useDictionaryLookup(archive?: QueryArchive) {
     token: Token,
     sentence: Sentence,
   ) {
+    return lookup(language, preferredGlossLanguage, token, sentence, sentence.text, sentence.id);
+  }
+
+  async function lookupText(
+    language: string,
+    preferredGlossLanguage: string,
+    text: string,
+    context: string,
+    sourceSentenceId: string,
+  ) {
+    const token: Token = {
+      surface: text,
+      s: 0,
+      e: text.length,
+      lemma: null,
+      phonetic: null,
+      pos: null,
+    };
+    return lookup(language, preferredGlossLanguage, token, null, context, sourceSentenceId);
+  }
+
+  async function lookup(
+    language: string,
+    preferredGlossLanguage: string,
+    token: Token,
+    sentence: Sentence | null,
+    context: string,
+    sourceSentenceId: string,
+  ) {
     const currentRequest = ++requestId;
-    const source = archive ? { ...archive.source(sentence.id), sentenceId: sentence.id } : null;
+    const source = archive
+      ? { ...archive.source(sourceSentenceId), sentenceId: sourceSentenceId }
+      : null;
     const archiveId = newRequestId();
     Object.assign(state, {
       status: "loading" as const,
       token,
       sentence,
+      context,
       entries: [],
       source: null,
       error: null,
@@ -85,7 +118,7 @@ export function useDictionaryLookup(archive?: QueryArchive) {
             origin: "dictionary",
             text: token.surface,
             lang: language,
-            context: sentence.text,
+            context,
             translation,
             phonetic: token.phonetic,
             source,
@@ -123,6 +156,7 @@ export function useDictionaryLookup(archive?: QueryArchive) {
           status: state.status,
           token: state.token,
           sentence: state.sentence,
+          context: state.context,
           entries: state.entries,
           source: state.source,
         },
@@ -138,5 +172,5 @@ export function useDictionaryLookup(archive?: QueryArchive) {
     Object.assign(state, item.state, { error: null });
   }
 
-  return { state, history, lookupToken, restore };
+  return { state, history, lookupToken, lookupText, restore };
 }

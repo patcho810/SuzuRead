@@ -13,6 +13,7 @@
 //   deleteSentence 删到最后一句时连块一起删。
 
 import { toRaw } from "vue";
+import { shiftRange, shiftedRuby, textChange } from "../../book-layout/model/annotations";
 import type { Block, BlockType, Chapter, Sentence, Translation } from "../../../types/srpkg";
 import {
   defaultBlockEditState,
@@ -153,6 +154,13 @@ export function editSentenceText(
   const sentence = block.sentences[sentenceIndex(block, sentenceId)];
 
   const hadTranslation = hasTranslation(sentence.translation);
+  const change = textChange(sentence.text, newText);
+  sentence.ruby = shiftedRuby(sentence, newText);
+  for (const note of block.notes) {
+    note.ranges = note.ranges?.map((range) =>
+      range.sentence_id === sentenceId ? shiftRange(range, change) : range,
+    );
+  }
   sentence.text = newText;
   sentence.tokens = [];
 
@@ -170,6 +178,21 @@ export function editSentenceText(
  * offset 硬校验：必须是合法 UTF-16 字符边界（不切 surrogate pair）、`0 < offset < text.length`
  * （禁止空切分）；非法即抛错，不产出空句。
  */
+export function setSentenceLineStart(
+  chapter: Chapter,
+  editor: EditorState,
+  blockId: string,
+  sentenceId: string,
+  lineStart: boolean,
+): EditResult {
+  const next = cloneState(chapter, editor);
+  const block = findBlock(next.chapter, blockId);
+  const index = sentenceIndex(block, sentenceId);
+  if (block.layout?.mode === "composed") throw new Error("请先切换为普通正文，再调整换行。");
+  block.sentences[index].line_start = index === 0 || lineStart;
+  return next;
+}
+
 export function splitSentence(
   chapter: Chapter,
   editor: EditorState,
@@ -201,6 +224,10 @@ export function splitSentence(
   const firstText = text.slice(0, offsetUtf16);
   const secondText = text.slice(offsetUtf16);
   const hadTranslation = hasTranslation(sentence.translation);
+  if (sentence.ruby?.some((ruby) => ruby.start < offsetUtf16 && ruby.end > offsetUtf16)) {
+    throw new Error("拆分位置穿过特殊注音，请先调整注音范围。");
+  }
+  const originalRuby = sentence.ruby ?? [];
 
   // 前半句：保留原 id + 原译文（置 stale），tokens 清空。
   sentence.text = firstText;
@@ -215,7 +242,30 @@ export function splitSentence(
     translation: null,
     indent: false,
     line_start: false,
+    ruby: originalRuby
+      .filter((ruby) => ruby.start >= offsetUtf16)
+      .map((ruby) => ({
+        ...ruby,
+        start: ruby.start - offsetUtf16,
+        end: ruby.end - offsetUtf16,
+      })),
   };
+  sentence.ruby = originalRuby.filter((ruby) => ruby.end <= offsetUtf16);
+  for (const note of block.notes) {
+    note.ranges = note.ranges?.flatMap((range) => {
+      if (range.sentence_id !== sentenceId) return [range];
+      const parts = [];
+      if (range.start < offsetUtf16)
+        parts.push({ ...range, end: Math.min(range.end, offsetUtf16) });
+      if (range.end > offsetUtf16)
+        parts.push({
+          sentence_id: fragmentId,
+          start: Math.max(0, range.start - offsetUtf16),
+          end: range.end - offsetUtf16,
+        });
+      return parts;
+    });
+  }
   block.sentences.splice(idx + 1, 0, fragment);
 
   patchSentenceState(next.editor, sentenceId, {
@@ -249,6 +299,9 @@ export function mergeSentences(
   }
   const first = block.sentences[firstIdx];
   const second = block.sentences[secondIdx];
+  if (block.layout?.mode === "composed" && second.line_start) {
+    throw new Error("两行具有独立排版，请先切换为普通段落再合并。");
+  }
 
   const firstHas = hasTranslation(first.translation);
   const secondHas = hasTranslation(second.translation);
@@ -266,6 +319,28 @@ export function mergeSentences(
     merged = null;
   }
 
+  const offset = first.text.length;
+  first.ruby = [
+    ...(first.ruby ?? []),
+    ...(second.ruby ?? []).map((ruby) => ({
+      ...ruby,
+      start: ruby.start + offset,
+      end: ruby.end + offset,
+    })),
+  ];
+  for (const note of block.notes) {
+    note.ranges = note.ranges?.map((range) =>
+      range.sentence_id === secondId
+        ? {
+            ...range,
+            sentence_id: firstId,
+            start: range.start + offset,
+            end: range.end + offset,
+          }
+        : range,
+    );
+    if (note.anchor === secondId) note.anchor = firstId;
+  }
   first.text = first.text + second.text;
   first.tokens = [];
   first.translation = merged;
@@ -324,6 +399,21 @@ export function deleteSentence(
   const block = next.chapter.blocks[blockIdx];
   const idx = sentenceIndex(block, sentenceId);
 
+  if (
+    block.notes.some(
+      (note) =>
+        note.anchor === sentenceId ||
+        note.ranges?.some((range) => range.sentence_id === sentenceId),
+    ) ||
+    block.sentences[idx].ruby?.length
+  ) {
+    throw new Error("这句含有注释或特殊注音，请先移除相关标记。");
+  }
+  if (block.layout?.lines.some((line) => line.sentence_id === sentenceId)) {
+    throw new Error("这句是特殊排版行的起点，请先移除对应的行位置设置。");
+  }
+  if (block.sentences[idx].line_start && block.sentences[idx + 1])
+    block.sentences[idx + 1].line_start = true;
   block.sentences.splice(idx, 1);
 
   if (block.sentences.length === 0 && isTextBlock(block)) {
@@ -394,7 +484,26 @@ export function splitBlock(
     throw new Error(`splitBlock at ${atSentenceId} would leave an empty block`);
   }
 
+  if (block.layout?.mode === "composed")
+    throw new Error("请先将特殊排版块切换为普通段落，再拆分。");
+  const tailIds = new Set(block.sentences.slice(idx).map((sentence) => sentence.id));
+  for (const note of block.notes) {
+    const ranges = note.ranges ?? [];
+    if (
+      ranges.some((range) => tailIds.has(range.sentence_id)) &&
+      ranges.some((range) => !tailIds.has(range.sentence_id))
+    ) {
+      throw new Error("拆分位置穿过注释范围，请先调整注释。");
+    }
+  }
+  const belongsToTail = (note: Block["notes"][number]) =>
+    note.ranges?.length
+      ? tailIds.has(note.ranges[0].sentence_id)
+      : note.anchor
+        ? tailIds.has(note.anchor)
+        : false;
   const tail = block.sentences.splice(idx);
+  tail[0].line_start = true;
   const newBlockId = allocId(`${next.chapter.chapter_id}-b`, next.chapter, next.editor);
   const newBlock: Block = {
     id: newBlockId,
@@ -402,9 +511,16 @@ export function splitBlock(
     sentences: tail,
     image: null,
     translation: null,
-    notes: [],
+    notes: block.notes.filter(belongsToTail),
     gap_before: 0,
+    source_spacing: block.source_spacing
+      ? { before: "\n\n", after: block.source_spacing.after }
+      : null,
+    layout: block.layout ? { ...block.layout, lines: [], page_break_before: false } : null,
   };
+  block.notes = block.notes.filter((note) => !belongsToTail(note));
+  if (block.source_spacing) block.source_spacing.after = "";
+  if (block.layout) block.layout.page_break_after = false;
   next.chapter.blocks.splice(blockIdx + 1, 0, newBlock);
   return next;
 }
@@ -432,8 +548,19 @@ export function mergeBlocks(
   if (!isTextBlock(first) || !isTextBlock(second)) {
     throw new Error(`cannot merge image blocks (${firstBlockId}, ${secondBlockId})`);
   }
+  if (first.layout?.mode === "composed" || second.layout?.mode === "composed") {
+    throw new Error("请先将特殊排版块切换为普通段落，再合并。");
+  }
 
   first.sentences.push(...second.sentences);
+  first.notes.push(...second.notes);
+  if (first.source_spacing || second.source_spacing) {
+    first.source_spacing = {
+      before: first.source_spacing?.before ?? "",
+      after: second.source_spacing?.after ?? "",
+    };
+  }
+  if (first.layout) first.layout.page_break_after = second.layout?.page_break_after ?? false;
   next.chapter.blocks.splice(secondIdx, 1);
   recordDeleted(next.editor, secondBlockId);
   return next;
@@ -508,6 +635,7 @@ export function setBlockType(
   const block = findBlock(next.chapter, blockId);
   if (!isTextBlock(block)) throw new Error(`cannot retype image block ${blockId}`);
   block.type = blockType;
+  if (block.layout && blockType !== "heading") block.layout.heading_level = null;
   return next;
 }
 

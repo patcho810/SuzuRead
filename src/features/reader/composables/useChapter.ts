@@ -1,6 +1,6 @@
 // 章节数据层：打开书籍、加载/切换章节、派生标题与状态。
 // 从 ReaderView 里剥出来的「数据」关注点——组件只管摆放 UI，加载逻辑集中在这里。
-import { computed, ref, watch, type Ref } from "vue";
+import { computed, onScopeDispose, ref, watch, type Ref } from "vue";
 import { loadChapter, openPackage } from "../../../api/package";
 import type { Block, Chapter, Manifest } from "../../../types/srpkg";
 
@@ -11,12 +11,26 @@ export type UseChapterOptions = {
   onChapterLoaded?: () => void;
 };
 
-export function useChapter(libraryId: Ref<string>, options: UseChapterOptions = {}) {
+export function useChapter(
+  libraryId: Ref<string>,
+  options: UseChapterOptions = {},
+  services = { load: loadChapter, open: openPackage },
+) {
   const manifest = ref<Manifest | null>(null);
   const chapter = ref<Chapter | null>(null);
   const currentChapterFile = ref("");
   const loading = ref(true);
   const chapterLoading = ref(false);
+  let loadGeneration = 0;
+  let openGeneration = 0;
+  let loadedChapterFile = "";
+  let changingSelection = false;
+
+  function selectWithoutLoading(file: string) {
+    changingSelection = true;
+    currentChapterFile.value = file;
+    changingSelection = false;
+  }
 
   const selectedChapterMeta = computed(
     () => manifest.value?.chapters.find((ch) => ch.file === currentChapterFile.value) ?? null,
@@ -32,44 +46,85 @@ export function useChapter(libraryId: Ref<string>, options: UseChapterOptions = 
   // 首章优先级：已存续读章节（preferredChapterId）> manifest 第一章。
   // 传入的章节 id 若在目录里找不到（包更新致章节增删），回退第一章。
   async function initialize(preferredChapterId?: string | null) {
+    const generation = ++openGeneration;
+    const bookId = libraryId.value;
+    clearChapter();
     loading.value = true;
+    const isCurrent = () => generation === openGeneration && bookId === libraryId.value;
     try {
-      manifest.value = await openPackage(libraryId.value);
+      const opened = await services.open(bookId);
+      if (!isCurrent()) return;
+      manifest.value = opened;
       const preferred = preferredChapterId
         ? manifest.value.chapters.find((ch) => ch.id === preferredChapterId)
         : undefined;
-      currentChapterFile.value = preferred?.file ?? manifest.value.chapters[0]?.file ?? "";
+      selectWithoutLoading(preferred?.file ?? manifest.value.chapters[0]?.file ?? "");
       if (currentChapterFile.value) {
         await loadSelectedChapter();
       }
     } catch (e) {
-      options.onError?.(`打开书籍失败：${String(e)}`);
+      if (isCurrent()) options.onError?.(`打开书籍失败：${String(e)}`);
     } finally {
-      loading.value = false;
+      if (isCurrent()) loading.value = false;
     }
   }
 
   async function loadSelectedChapter() {
+    const generation = ++loadGeneration;
+    const bookId = libraryId.value;
+    const file = currentChapterFile.value;
     if (!currentChapterFile.value) {
       chapter.value = null;
+      chapterLoading.value = false;
       return;
     }
     chapterLoading.value = true;
     try {
-      chapter.value = await loadChapter(libraryId.value, currentChapterFile.value);
+      const loaded = await services.load(bookId, file);
+      if (generation !== loadGeneration || bookId !== libraryId.value) return;
+      chapter.value = loaded;
+      loadedChapterFile = file;
       options.onChapterLoaded?.();
     } catch (e) {
-      options.onError?.(`加载章节失败：${String(e)}`);
+      if (generation === loadGeneration && bookId === libraryId.value) {
+        selectWithoutLoading(loadedChapterFile);
+        options.onError?.(`加载章节失败：${String(e)}`);
+      }
     } finally {
-      chapterLoading.value = false;
+      if (generation === loadGeneration) chapterLoading.value = false;
     }
   }
 
   // 章节文件切换时重新加载（首章由 initialize 直接加载，这里只管后续切换）。
-  watch(currentChapterFile, async (file, oldFile) => {
-    if (file && oldFile && file !== oldFile) {
-      await loadSelectedChapter();
-    }
+  watch(
+    currentChapterFile,
+    (file, oldFile) => {
+      if (file && oldFile && file !== oldFile && !changingSelection) void loadSelectedChapter();
+    },
+    { flush: "sync" },
+  );
+
+  function clearChapter() {
+    loadGeneration++;
+    manifest.value = null;
+    chapter.value = null;
+    selectWithoutLoading("");
+    loadedChapterFile = "";
+    chapterLoading.value = false;
+  }
+
+  watch(
+    libraryId,
+    () => {
+      openGeneration++;
+      loading.value = true;
+      clearChapter();
+    },
+    { flush: "sync" },
+  );
+  onScopeDispose(() => {
+    openGeneration++;
+    loadGeneration++;
   });
 
   return {

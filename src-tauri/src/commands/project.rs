@@ -76,7 +76,7 @@ fn project_dir(app: &AppHandle, project_id: &str) -> Result<PathBuf> {
 ///
 /// Rust rename replaces an existing file on Windows and Unix. Never delete the
 /// destination first: replacement failure must leave the previous content intact.
-async fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
+pub(super) async fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
     let tmp = match path.file_name() {
         Some(name) => {
             let mut t = name.to_os_string();
@@ -285,13 +285,21 @@ pub async fn save_project_chapter(
     chapter_file: String,
     chapter: Chapter,
 ) -> Result<Vec<ValidationIssue>> {
-    let manifest = read_manifest(&app, &project_id).await?;
+    let mut manifest = read_manifest(&app, &project_id).await?;
     let path = resolve_chapter_path(&app, &project_id, &manifest, &chapter_file)?;
 
     let issues = check_chapter_lenient(&chapter_file, &chapter);
     let old: Chapter = read_json(&path).await?;
     if old.chapter_id != chapter.chapter_id {
         return Err(AppError::Other("章节标识不能修改".into()));
+    }
+    if manifest.spec_version != srpkg_core::manifest::SPEC_VERSION {
+        manifest.spec_version = srpkg_core::manifest::SPEC_VERSION.into();
+        write_json(
+            &project_dir(&app, &project_id)?.join("manifest.json"),
+            &manifest,
+        )
+        .await?;
     }
     write_json(&path, &chapter).await?;
     if let Some(book_id) = state.books.project_book_id(&project_id).await? {
@@ -447,6 +455,7 @@ pub async fn export_project(
     auto_import: bool,
 ) -> Result<Option<ExportResult>> {
     let mut manifest = read_manifest(&app, &project_id).await?;
+    manifest.spec_version = srpkg_core::manifest::SPEC_VERSION.to_owned();
 
     // 逐章读内容。
     let dir = project_dir(&app, &project_id)?;

@@ -1,0 +1,107 @@
+.book-layout {
+  color: var(--r-text);
+  font-family: var(--font-reader);
+  font-size: var(--reader-font-size, 24px);
+  line-height: var(--reader-line-height, 1.75);
+  letter-spacing: var(--reader-letter-spacing, 0);
+}
+.book-layout .book-source,
+.book-layout .book-translation {
+  margin: 0;
+  white-space: break-spaces;
+  overflow-wrap: anywhere;
+}
+.book-layout .book-source {
+  font: inherit;
+}
+.book-layout .book-heading {
+  font-size: 1.2em;
+  font-weight: 600;
+}
+.book-layout .book-translation {
+  font-size: 0.86em;
+  line-height: 1.8;
+  color: var(--r-text-dim);
+}
+.book-layout .book-token {
+  display: inline;
+  font: inherit;
+  letter-spacing: inherit;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 2px;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+.book-layout .book-token:hover,
+.book-layout .book-token:focus-visible {
+  background: var(--r-token-hover);
+}
+.book-layout .book-note-marker {
+  font: 0.55em/1 var(--font-ui);
+  vertical-align: super;
+  user-select: none;
+}
+.book-layout .book-note-marker button {
+  border: 0;
+  padding: 0 0.15em;
+  font: inherit;
+  color: var(--r-accent);
+  background: transparent;
+  cursor: pointer;
+}
+.book-layout ruby {
+  ruby-position: over;
+  ruby-align: center;
+}
+.book-layout .book-reading-group {
+  display: inline-block;
+  white-space: nowrap;
+}
+.book-layout .book-authored-reading {
+  user-select: none;
+  color: var(--r-text-dim);
+}
+.book-layout rt {
+  font-size: 0.5em;
+  line-height: 1;
+}
+.book-layout .book-note-active {
+  text-decoration: underline 2px var(--r-accent);
+  text-underline-offset: 0.22em;
+  background: var(--r-highlight);
+}
+.book-layout .book-sentence-focused {
+  background: var(--r-highlight);
+  border-radius: 2px;
+}
+.book-layout .book-composition__source {
+  position: relative;
+}
+.book-layout .book-composition__source > p {
+  position: absolute;
+  width: 100%;
+  white-space: pre;
+  box-sizing: border-box;
+}
+.book-layout .book-composition > .book-translation {
+  margin-top: 0.6em;
+}
+.book-layout .book-image {
+  margin: 0;
+}
+.book-layout .book-image img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: auto;
+}
+.book-layout .book-footnote-text {
+  margin: 0;
+  font: 0.65em/1.8 var(--font-ui);
+  white-space: break-spaces;
+  overflow-wrap: anywhere;
+  color: var(--r-text-dim);
+}

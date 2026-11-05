@@ -7,11 +7,13 @@
 
 pub mod error;
 pub mod ingest;
+pub mod layout;
 pub mod limits;
 pub mod manifest;
 pub mod reader;
 pub mod segment;
 pub mod validate;
+mod validate_layout;
 pub mod writer;
 
 pub use error::{Error, Result};

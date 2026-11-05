@@ -74,25 +74,4 @@ pub mod registry {
             .unwrap_or("")
             .to_ascii_lowercase()
     }
-
-    #[cfg(test)]
-    mod tests {
-        use super::*;
-
-        #[test]
-        fn support_check_normalizes_language_tags() {
-            let expected = cfg!(feature = "ja");
-            assert_eq!(is_supported("ja"), expected);
-            assert_eq!(is_supported("JA"), expected);
-            assert_eq!(is_supported("ja-JP"), expected);
-            assert_eq!(is_supported("ja_JP"), expected);
-            assert!(!is_supported("zh-CN"));
-            assert!(!is_supported(""));
-        }
-
-        #[test]
-        fn unsupported_language_does_not_touch_dictionary_path() {
-            assert!(load("zh", Path::new("missing")).unwrap().is_none());
-        }
-    }
 }

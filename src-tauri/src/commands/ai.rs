@@ -50,3 +50,16 @@ pub async fn stream_ai_chat(
 pub async fn cancel_ai_chat(state: State<'_, AppState>, request_id: String) -> Result<bool> {
     Ok(state.ai.cancel_chat(&request_id))
 }
+
+#[tauri::command]
+pub async fn stream_ai_workflow(
+    state: State<'_, AppState>,
+    request: crate::ai::workflow::WorkflowRequest,
+    on_event: Channel<ChatChunk>,
+) -> Result<()> {
+    state
+        .ai
+        .stream_workflow(&state.pool, request, |chunk| on_event.send(chunk).is_ok())
+        .await;
+    Ok(())
+}

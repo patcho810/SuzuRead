@@ -30,6 +30,11 @@ export interface ImportOptions {
   wordMode: WordMode;
 }
 export const listBooks = (): Promise<BookRecord[]> => invoke("list_books");
+export const exportBookText = (
+  bookId: string,
+  format: "txt" | "markdown",
+  bilingual: boolean,
+): Promise<boolean> => invoke("export_book_text", { bookId, format, bilingual });
 export const getBook = (bookId: string): Promise<BookRecord> => invoke("get_book", { bookId });
 export const bookForProject = (projectId: string): Promise<BookRecord> =>
   invoke("book_for_project", { projectId });

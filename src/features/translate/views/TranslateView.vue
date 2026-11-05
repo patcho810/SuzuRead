@@ -12,7 +12,11 @@ import { useAssistantConversation } from "../../assistant/composables/useAssista
 import { toSentenceRef } from "../../assistant/model/chatRequest";
 import ProjectTopbar from "../components/ProjectTopbar.vue";
 import TranslationCanvas from "../components/TranslationCanvas.vue";
-import GlossarySidebar from "../components/GlossarySidebar.vue";
+import LayoutWorkspace from "../components/LayoutWorkspace.vue";
+import EditorialWorkflow from "../../workflows/EditorialWorkflow.vue";
+import { srpkgAssetUrl } from "../../../api/asset";
+import GlossaryManager from "../../glossaries/GlossaryManager.vue";
+import { useGlossaries } from "../../glossaries/useGlossaries";
 import ValidationPanel from "../components/ValidationPanel.vue";
 import ExportProjectDialogContent from "../components/ExportProjectDialogContent.vue";
 import { useEditorShortcuts } from "../composables/useEditorShortcuts";
@@ -21,11 +25,13 @@ import QueryHistory from "../../assistant/components/QueryHistory.vue";
 import type { ChatContext } from "../../../api/ai";
 import type { ValidationIssue } from "../../../types/editor";
 import { historyLocation } from "../../history/historyLocation";
-import { bookForProject, type BookRecord } from "../../../api/books";
+import { bookForProject, exportBookText, type BookRecord } from "../../../api/books";
 import { useBookReadings } from "../../reader/composables/useBookReadings";
 import { applyReadingOverrides } from "../../reader/model/readingOverrides";
 import { useRuntimeTokenization } from "../../reader/composables/useRuntimeTokenization";
 import type { Chapter } from "../../../types/srpkg";
+import { reviewQueue } from "../model/reviewQueue";
+import { loadProjectChapter } from "../../../api/project";
 
 const props = defineProps<{ projectId: string }>();
 
@@ -35,12 +41,14 @@ const message = useMessage();
 const dialog = useDialog();
 const session = useTranslateSession();
 const book = ref<BookRecord | null>(null);
+const glossaries = useGlossaries(computed(() => book.value?.bookId ?? ""));
 const enhancedChapter = ref<Chapter | null>(null);
 watch(
   () => session.chapter,
   (value) => {
     enhancedChapter.value = value ? structuredClone(toRaw(value)) : null;
   },
+  { flush: "sync" },
 );
 useRuntimeTokenization(
   computed(() => session.manifest),
@@ -60,13 +68,7 @@ const displayChapter = computed(() =>
           enhancedChapter.value.chapter_id,
           {
             corrections: readings.data.value.corrections,
-            terms: session.glossary.map((entry, index) => ({
-              id: index,
-              term: entry.term,
-              reading: entry.reading ?? null,
-              gloss: entry.gloss,
-              note: entry.note ?? null,
-            })),
+            terms: readings.data.value.terms,
           },
         ),
       }
@@ -74,6 +76,13 @@ const displayChapter = computed(() =>
 );
 
 // 面板开关只服务当前工作区布局，不属于需要持久化的翻译会话。
+const contentMode = ref<"translation" | "layout" | "workflow">("translation");
+const previewAssetUrl = (path: string) =>
+  book.value ? srpkgAssetUrl(book.value.bookId, path) : "";
+function switchContentMode(mode: "translation" | "layout" | "workflow") {
+  if (!commitActiveEditor()) return;
+  contentMode.value = mode;
+}
 const showGlossary = ref(false);
 const showAi = ref(false);
 const showHistory = ref(false);
@@ -84,7 +93,17 @@ const editorVars = useReadingPalette();
 const typography = useReadingTypographyStore();
 
 // AI 面板的当前句 = 画布里选中的行。从 session.chapter 按 id 现取，已提交的译文会随之更新。
-const selection = ref<{ blockId: string; sentenceId: string } | null>(null);
+const selection = ref<{ blockId: string; sentenceId: string | null } | null>(null);
+const savedSelection = computed(() => {
+  const position = session.editor.currentPosition;
+  return position?.chapterFile === session.currentChapterFile && position.blockId
+    ? { blockId: position.blockId, sentenceId: position.sentenceId }
+    : null;
+});
+function selectContent(value: { blockId: string; sentenceId: string | null } | null) {
+  selection.value = value;
+  session.setPosition(value);
+}
 const selectedSentence = computed(() => {
   const current = selection.value;
   const block = session.chapter?.blocks.find((item) => item.id === current?.blockId);
@@ -100,7 +119,7 @@ const chatContext = computed<ChatContext | null>(() => {
     targetLang: manifest.target_lang,
     chapterTitle:
       session.chapters.find((item) => item.file === session.currentChapterFile)?.title ?? null,
-    glossary: session.glossary.map((entry) => ({
+    glossary: glossaries.resolved.value.entries.map((entry) => ({
       term: entry.term,
       reading: entry.reading ?? null,
       gloss: entry.gloss,
@@ -133,7 +152,7 @@ const conversation = useAssistantConversation({
 
 // 请 AI 给翻译建议前先提交正在编辑的译文，让它点评的是最新版本。
 function askTranslationAdvice() {
-  commitActiveEditor();
+  if (!commitActiveEditor()) return;
   conversation.askFocus();
 }
 
@@ -169,16 +188,23 @@ const confirmedTotal = computed(
       }).length ?? 0,
 );
 
+let openVersion = 0;
 async function open() {
+  const version = ++openVersion;
+  const id = props.projectId;
   // 换工程时旧对话不再适用；同一工程内切章保留对话。
   conversation.clear();
+  book.value = null;
   try {
-    book.value = await bookForProject(props.projectId);
-    await session.open(props.projectId);
+    await session.open(id);
+    if (version !== openVersion || session.projectId !== id) return;
+    const loadedBook = await bookForProject(id);
+    if (version !== openVersion) return;
+    book.value = loadedBook;
     await openHistoryLocation();
   } catch {
     // open 内已置 errorMsg；这里补一个用户可见提示。
-    message.error(session.errorMsg ?? "打开工程失败");
+    if (version === openVersion) message.error(session.errorMsg ?? "打开工程失败");
   }
 }
 
@@ -190,6 +216,7 @@ async function openHistoryLocation() {
     return;
   }
   await session.loadChapterFile(target.chapterFile);
+  contentMode.value = "translation";
   await nextTick();
   const block = session.chapter?.blocks.find((item) =>
     target.blockId
@@ -221,7 +248,7 @@ watch(
 
 async function onSelectChapter(file: string) {
   try {
-    commitActiveEditor();
+    if (!commitActiveEditor()) return;
     await session.loadChapterFile(file);
   } catch {
     /* errorMsg watch 已提示 */
@@ -248,7 +275,7 @@ function onExport() {
 
 async function doExport(withImport: boolean) {
   try {
-    commitActiveEditor();
+    if (!commitActiveEditor()) return false;
     const result = await session.exportProject(withImport);
     if (!result) return; // 用户在保存选择器里取消。
     message.success(`已导出书籍快照 ${result.fileName}`);
@@ -266,13 +293,27 @@ async function doExport(withImport: boolean) {
 // 底栏校验面板展开态（导出被拦时自动展开）。
 const panelOpen = ref(false);
 const canvasRef = ref<InstanceType<typeof TranslationCanvas> | null>(null);
+const layoutRef = ref<InstanceType<typeof LayoutWorkspace> | null>(null);
 
 function commitActiveEditor() {
+  if (layoutRef.value && !layoutRef.value.canLeave()) return false;
   canvasRef.value?.commitActive();
+  return true;
+}
+function saveContent() {
+  if (commitActiveEditor()) void session.save();
+}
+function undoContent() {
+  if (commitActiveEditor()) session.undo();
+}
+function redoContent() {
+  if (commitActiveEditor()) session.redo();
 }
 
 // 跳到某条 issue：先切到其所在章（若不同），再滚动定位到句 / 块 DOM。
 async function onJumpIssue(issue: ValidationIssue) {
+  if (!commitActiveEditor()) return;
+  contentMode.value = "translation";
   if (issue.chapterFile !== session.currentChapterFile) {
     try {
       await session.loadChapterFile(issue.chapterFile);
@@ -293,7 +334,7 @@ async function onJumpIssue(issue: ValidationIssue) {
 }
 
 async function onBack() {
-  commitActiveEditor();
+  if (!commitActiveEditor()) return;
   await session.flushSave();
   if (session.dirty) {
     message.error("保存尚未成功，请重试后离开");
@@ -303,7 +344,7 @@ async function onBack() {
 }
 
 async function openReading() {
-  commitActiveEditor();
+  if (!commitActiveEditor()) return;
   await session.flushSave();
   if (session.dirty) {
     message.error("保存尚未成功，请重试后切换");
@@ -323,19 +364,31 @@ async function openReading() {
 }
 
 useEditorShortcuts({
-  undo: session.undo,
-  redo: session.redo,
-  save: () => {
-    commitActiveEditor();
-    void session.save();
-  },
+  undo: undoContent,
+  redo: redoContent,
+  save: saveContent,
 });
 
 onMounted(() => {
   void open();
 });
+async function flushWorkflowContent() {
+  if (!commitActiveEditor()) throw new Error("请先应用原文或排版修改。");
+  await session.flushSave();
+  if (session.dirty) throw new Error("书籍保存失败，请先重试保存。");
+}
+async function onExportText(format: "txt" | "markdown", bilingual: boolean) {
+  if (!book.value) return;
+  try {
+    await flushWorkflowContent();
+    if (await exportBookText(book.value.bookId, format, bilingual))
+      message.success("文字导出已保存。特殊页面构图请使用 srpkg 导出保留。");
+  } catch (cause) {
+    message.error(String(cause));
+  }
+}
 async function saveBeforeNavigation() {
-  commitActiveEditor();
+  if (!commitActiveEditor()) return false;
   await session.flushSave();
   return !session.dirty;
 }
@@ -343,6 +396,7 @@ onBeforeRouteLeave(saveBeforeNavigation);
 onBeforeRouteUpdate(saveBeforeNavigation);
 
 onBeforeUnmount(() => {
+  openVersion++;
   // 离开编辑器前 flush 落盘 + 清空会话。
   commitActiveEditor();
   void session.flushSave().finally(() => session.reset());
@@ -357,6 +411,50 @@ watch(
 );
 
 const bodyEl = ref<HTMLElement | null>(null);
+const findingReview = ref(false);
+async function goReview(direction: number) {
+  if (findingReview.value || !session.chapter || !session.currentChapterFile) return;
+  findingReview.value = true;
+  try {
+    await flushWorkflowContent();
+    const chapterIndex = session.chapters.findIndex(
+      (meta) => meta.file === session.currentChapterFile,
+    );
+    for (let offset = 0; offset < session.chapters.length; offset++) {
+      const index = chapterIndex + offset * direction;
+      const meta = session.chapters[index];
+      if (!meta) break;
+      const chapter =
+        offset === 0 ? session.chapter : await loadProjectChapter(props.projectId, meta.file);
+      const rows = chapter.blocks.flatMap((block) =>
+        block.sentences.map((sentence) => sentence.id),
+      );
+      const current = offset === 0 ? rows.indexOf(selection.value?.sentenceId ?? "") : -1;
+      const candidates = reviewQueue(chapter, session.editor).filter(
+        (item) =>
+          current < 0 ||
+          (direction > 0
+            ? rows.indexOf(item.sentenceId) > current
+            : rows.indexOf(item.sentenceId) < current),
+      );
+      const next = direction > 0 ? candidates[0] : candidates[candidates.length - 1];
+      if (!next) continue;
+      await session.loadChapterFile(meta.file);
+      contentMode.value = "translation";
+      await nextTick();
+      canvasRef.value?.selectSentence(next.blockId, next.sentenceId);
+      bodyEl.value
+        ?.querySelector(`[data-sentence-id="${CSS.escape(next.sentenceId)}"]`)
+        ?.scrollIntoView({ block: "center" });
+      return;
+    }
+    message.info(direction > 0 ? "后面没有待复核内容了。" : "前面没有待复核内容了。");
+  } catch (cause) {
+    message.error(String(cause));
+  } finally {
+    findingReview.value = false;
+  }
+}
 </script>
 
 <template>
@@ -374,35 +472,46 @@ const bodyEl = ref<HTMLElement | null>(null);
       :can-redo="session.canRedo"
       @back="onBack"
       @read="openReading"
-      @save="
-        () => {
-          commitActiveEditor();
-          void session.save();
-        }
-      "
-      @undo="session.undo()"
-      @redo="session.redo()"
+      @save="saveContent"
+      @undo="undoContent"
+      @redo="redoContent"
       @export="onExport"
+      @export-text="onExportText"
       @update:current-chapter-file="onSelectChapter"
     />
 
     <div class="translate-body" :class="{ 'has-glossary': showGlossary, 'has-right': showRight }">
-      <GlossarySidebar
-        v-if="showGlossary"
-        class="ts-glossary"
-        :entries="session.glossary"
-        @add="session.addGlossaryEntry"
-        @update="(id, patch) => session.updateGlossaryEntry(id, patch)"
-        @remove="session.removeGlossaryEntry"
-      />
+      <GlossaryManager v-if="showGlossary && book" class="ts-glossary" :library-id="book.bookId" />
 
-      <main ref="bodyEl" class="ts-main" :style="typography.cssVars">
-        <NSpin :show="session.chapterLoading">
+      <main
+        ref="bodyEl"
+        class="ts-main"
+        :class="{ 'ts-main--layout': contentMode === 'layout' }"
+        :style="typography.cssVars"
+      >
+        <nav class="content-modes" aria-label="编辑内容">
+          <button
+            :aria-pressed="contentMode === 'translation'"
+            @click="switchContentMode('translation')"
+          >
+            译文编辑
+          </button>
+          <button :aria-pressed="contentMode === 'layout'" @click="switchContentMode('layout')">
+            原文、结构与排版
+          </button>
+          <button :aria-pressed="contentMode === 'workflow'" @click="switchContentMode('workflow')">
+            AI 编辑
+          </button>
+        </nav>
+        <NSpin class="editor-content" :show="session.chapterLoading">
           <template v-if="session.chapter">
             <TranslationCanvas
+              v-if="contentMode === 'translation'"
+              :key="`${session.projectId}:${session.currentChapterFile}`"
               ref="canvasRef"
               :chapter="displayChapter ?? session.chapter"
               :editor="session.editor"
+              :initial-selection="savedSelection"
               :source-lang="session.manifest?.source_lang"
               :target-lang="session.manifest?.target_lang"
               @save-translation="(b, s, t) => session.injectTranslation(b, s, t)"
@@ -410,7 +519,32 @@ const bodyEl = ref<HTMLElement | null>(null);
               @toggle-sentence-review="
                 (b, s, review) => session.setSentenceReviewNeeded(b, s, review)
               "
-              @select-sentence="selection = $event"
+              @select-sentence="selectContent"
+            />
+            <LayoutWorkspace
+              v-else-if="contentMode === 'layout'"
+              ref="layoutRef"
+              :key="`${session.projectId}:${session.currentChapterFile}`"
+              :chapter="session.chapter"
+              :layout-key="JSON.stringify(typography.cssVars)"
+              :asset-url="previewAssetUrl"
+              :apply-edit="session.editContent"
+              :initial-selection="savedSelection"
+              @select-sentence="selectContent"
+            />
+            <EditorialWorkflow
+              v-else-if="chatContext && session.currentChapterFile && session.projectId"
+              :key="`${session.projectId}:${session.currentChapterFile}`"
+              :project-id="session.projectId"
+              :chapter-file="session.currentChapterFile"
+              :chapter="session.chapter"
+              :editor="session.editor"
+              :context="chatContext"
+              :selected-block-id="selection?.blockId ?? session.chapter.blocks[0]?.id ?? null"
+              :accept="session.acceptProposal"
+              :flush-content="flushWorkflowContent"
+              :asset-url="previewAssetUrl"
+              :layout-key="JSON.stringify(typography.cssVars)"
             />
           </template>
           <NEmpty
@@ -454,12 +588,20 @@ const bodyEl = ref<HTMLElement | null>(null);
     </div>
 
     <div class="editor-statusbar">
+      <button :disabled="findingReview" @click="goReview(-1)">上一处待复核</button>
+      <button :disabled="findingReview" @click="goReview(1)">下一处待复核</button>
       <span
         >共 {{ sentenceTotal }} 句 · 未译 {{ sentenceTotal - translatedTotal }} · 待复核
         {{ translatedTotal - confirmedTotal }} · 已确认 {{ confirmedTotal }}</span
       >
       <span>{{
-        session.saving ? "正在保存" : session.dirty ? "有未保存更改" : "所有更改已保存"
+        layoutRef?.hasPendingChanges
+          ? "有未应用的原文或排版修改"
+          : session.saving
+            ? "正在保存"
+            : session.dirty
+              ? "有未保存更改"
+              : "所有更改已保存"
       }}</span>
       <button type="button" @click="panelOpen = !panelOpen">
         {{ session.issues.length ? `${session.issues.length} 个校验提示` : "校验通过" }}
@@ -530,8 +672,43 @@ const bodyEl = ref<HTMLElement | null>(null);
   border-right: 1px solid var(--r-border, #30332f);
 }
 .ts-main {
-  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
   min-width: 0;
+  overflow: hidden;
+}
+.content-modes {
+  display: flex;
+  gap: 8px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--r-border);
+  font: 13px/1.5 var(--font-ui);
+}
+.content-modes button {
+  color: var(--r-text-dim);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  padding: 6px 10px;
+  cursor: pointer;
+}
+.content-modes button[aria-pressed="true"] {
+  color: var(--r-accent);
+  border-color: var(--r-border);
+  background: var(--r-panel-bg);
+}
+.editor-content {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.ts-main--layout .editor-content {
+  overflow: hidden;
+}
+.ts-main--layout :deep(.n-spin-container),
+.ts-main--layout :deep(.n-spin-content) {
+  height: 100%;
 }
 .ts-main :deep(.n-spin-container),
 .ts-main :deep(.n-spin-content) {

@@ -15,9 +15,10 @@ pub mod json;
 pub mod txt;
 
 use crate::manifest::{
-    Block, BlockType, Chapter, ChapterMeta, Features, Manifest, Sentence, SPEC_VERSION,
+    Block, BlockType, Chapter, ChapterMeta, Features, Manifest, Sentence, SourceSpacing,
+    SPEC_VERSION,
 };
-use crate::segment::split_sentences;
+use crate::segment::split_sentences_preserving_whitespace;
 
 /// 转换时由调用方提供的包元信息（txt 等纯文本无法可靠推断，须外部给定）。
 #[derive(Debug, Clone)]
@@ -62,6 +63,7 @@ pub struct RawParagraph {
     pub block_type: BlockType,
     pub lines: Vec<RawLine>,
     pub gap_before: u32,
+    pub source_spacing: Option<SourceSpacing>,
 }
 
 impl RawParagraph {
@@ -71,6 +73,7 @@ impl RawParagraph {
             block_type,
             lines,
             gap_before: 0,
+            source_spacing: None,
         }
     }
 }
@@ -101,7 +104,10 @@ pub(crate) fn text_block(block_id: &str, para: &RawParagraph) -> Option<Block> {
     // 缩进，同行后续句为续写（不缩进）。跨行连续编号句 id。
     let mut sentences: Vec<Sentence> = Vec::new();
     for line in &para.lines {
-        for (si, text) in split_sentences(&line.text).into_iter().enumerate() {
+        for (si, text) in split_sentences_preserving_whitespace(&line.text)
+            .into_iter()
+            .enumerate()
+        {
             let seq = sentences.len() + 1;
             sentences.push(Sentence {
                 id: format!("{block_id}-s{seq:03}"),
@@ -110,6 +116,7 @@ pub(crate) fn text_block(block_id: &str, para: &RawParagraph) -> Option<Block> {
                 translation: None,
                 indent: line.indent && si == 0,
                 line_start: si == 0,
+                ruby: vec![],
             });
         }
     }
@@ -126,6 +133,8 @@ pub(crate) fn text_block(block_id: &str, para: &RawParagraph) -> Option<Block> {
         translation: None,
         notes: vec![],
         gap_before: para.gap_before,
+        source_spacing: para.source_spacing.clone(),
+        layout: None,
     })
 }
 

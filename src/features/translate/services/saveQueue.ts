@@ -14,8 +14,14 @@ export function createSaveQueue(task: () => Promise<void>, delayMs: number) {
   }
 
   function schedule() {
-    scheduled = true;
     clearTimer();
+    // A running write has already passed the debounce window. Drain edits made
+    // during that write before resolving flush(), so navigation cannot lose them.
+    if (running) {
+      rerun = true;
+      return;
+    }
+    scheduled = true;
     timer = setTimeout(() => void runNow(), delayMs);
   }
 

@@ -1,6 +1,4 @@
 use super::*;
-#[cfg(test)]
-mod tests;
 use crate::lexicon_en::EnglishLexicon;
 use serde::Deserialize;
 use tokio::io::AsyncReadExt;

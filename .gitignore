@@ -1,33 +1,91 @@
-# Logs
-logs
+# Dependencies and build output
+node_modules/
+.pnpm-store/
+dist/
+dist-ssr/
+target/
+/src-tauri/Cargo.lock
+*.tsbuildinfo
+__pycache__/
+*.py[cod]
+.venv/
+
+# Local documentation (keep license/attribution files in Git)
+/docs/
+/log/
+*.md
+*.mdx
+*.rst
+*.adoc
+!LICENSE*
+!COPYING*
+!NOTICE*
+
+# Local tests, fixtures and reports
+*.test.*
+*.spec.*
+tests.rs
+test_support.rs
+test_server.rs
+tests/
+__tests__/
+__snapshots__/
+fixtures/
+/samples/
+/cli_test/
+/vitest.config.*
+/playwright.config.*
+test-results/
+playwright-report/
+coverage/
+.nyc_output/
+artifacts/
+
+# AI assistant settings, notes and caches (not application AI source)
+.agents/
+.claude/
+.codex/
+.codex-docs-cache/
+.cursor/
+.context/
+.serena/
+.aider*
+.mcp.json
+.cursorrules
+.cursorignore
+
+# Logs, local environment and scratch files
+logs/
 *.log
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-pnpm-debug.log*
-lerna-debug.log*
-
-node_modules
-dist
-dist-ssr
 *.local
+.env
+.env.*
+!.env.example
+!.env.template
+*.tmp
+*.bak
+*.orig
 
-# Editor directories and files
-.vscode/*
-!.vscode/extensions.json
-.idea
+# Unused scaffold assets and one-off generation inputs
+/app-icon.png
+/scripts/gen-icon.mjs
+/public/tauri.svg
+/public/vite.svg
+/src/assets/vue.svg
+/src-tauri/icons/android/
+/src-tauri/icons/ios/
+/src-tauri/icons/Square*.png
+/src-tauri/icons/StoreLogo.png
+/src-tauri/icons/64x64.png
+
+# Editor and OS files
+.vscode/
+.idea/
 .DS_Store
+Thumbs.db
+Desktop.ini
 *.suo
 *.ntvs*
 *.njsproj
 *.sln
 *.sw?
-
-# Rust
-target/
-
-# App runtime data / local settings
-.claude/settings.local.json
-
-# Local scratch / CLI test fixtures (not part of the repo)
-cli_test/

@@ -1,22 +1,27 @@
 use super::*;
 
 impl BookStore {
-    /// Only portable book annotations are exported; private editor state and history
-    /// stay in the app. Import never infers confirmation from these annotations.
+    /// Dictionary corrections remain portable. AI glossaries and editor state stay local;
+    /// authored ruby and notes are already part of each chapter.
     pub async fn snapshot_annotations(
         &self,
         project_id: &str,
         manifest: &mut Manifest,
     ) -> Result<()> {
-        let Some(id) = self.project_book_id(project_id).await? else {
-            return Ok(());
+        let corrections = if let Some(id) = self.project_book_id(project_id).await? {
+            readings::get(&self.pool, &id).await?.corrections
+        } else {
+            vec![]
         };
-        let data = readings::get(&self.pool, &id).await?;
         if !manifest.extensions.is_object() {
             manifest.extensions = serde_json::json!({});
         }
-        manifest.extensions["suzuread"] =
-            serde_json::json!({"schemaVersion":1,"bookReadings":data});
+        if !manifest.extensions["suzuread"].is_object() {
+            manifest.extensions["suzuread"] = serde_json::json!({});
+        }
+        manifest.extensions["suzuread"]["schemaVersion"] = serde_json::json!(1);
+        manifest.extensions["suzuread"]["bookReadings"] =
+            serde_json::json!({"terms":[],"corrections":corrections});
         Ok(())
     }
 }

@@ -1,16 +1,17 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from "vue";
+import { computed, reactive, ref, watch, nextTick, onMounted } from "vue";
 import { AlertTriangle, Check } from "@lucide/vue";
 import type { Chapter, Sentence } from "../../../types/srpkg";
 import type { EditorState } from "../../../types/editor";
 import { buildTranslationRows } from "../model/translationRows";
-import { sentenceParts } from "../../reader/utils/sentenceParts";
+import AuthoredSentence from "../../book-layout/components/AuthoredSentence.vue";
 
 const props = defineProps<{
   chapter: Chapter;
   editor: EditorState;
   sourceLang?: string;
   targetLang?: string;
+  initialSelection?: { blockId: string; sentenceId: string | null } | null;
 }>();
 const languageName = (lang?: string) =>
   ({ ja: "日语", en: "英语", zh: "中文" })[
@@ -27,6 +28,7 @@ const emit = defineEmits<{
 }>();
 
 const drafts = reactive<Record<string, string>>({});
+const root = ref<HTMLElement | null>(null);
 const selected = ref<{ blockId: string; sentenceId: string } | null>(null);
 const sentences = computed(() => buildTranslationRows(props.chapter));
 
@@ -34,9 +36,22 @@ function resetDrafts() {
   for (const key of Object.keys(drafts)) delete drafts[key];
   for (const { sentence } of sentences.value)
     drafts[sentence.id] = sentence.translation?.text ?? "";
-  const first = sentences.value[0];
+  const initial = props.initialSelection;
+  const first =
+    sentences.value.find(
+      (item) => item.blockId === initial?.blockId && item.sentence.id === initial?.sentenceId,
+    ) ?? sentences.value[0];
   selected.value = first ? { blockId: first.blockId, sentenceId: first.sentence.id } : null;
+  void nextTick(scrollToSelection);
 }
+
+function scrollToSelection() {
+  if (selected.value)
+    root.value
+      ?.querySelector(`[data-sentence-id="${CSS.escape(selected.value.sentenceId)}"]`)
+      ?.scrollIntoView({ block: "center" });
+}
+onMounted(scrollToSelection);
 
 watch(() => props.chapter.chapter_id, resetDrafts, { immediate: true });
 // The parent only changes persisted translations through edits/undo/AI application.
@@ -47,6 +62,21 @@ watch(
   (next, old) => {
     const previous = new Map(old);
     for (const [id, text] of next) if (previous.get(id) !== text) drafts[id] = text;
+    const remaining = new Set(next.map(([id]) => id));
+    for (const id of Object.keys(drafts)) if (!remaining.has(id)) delete drafts[id];
+
+    // Structural edits may move or remove the selected sentence.
+    const current =
+      sentences.value.find((item) => item.sentence.id === selected.value?.sentenceId) ??
+      sentences.value[0];
+    if (
+      current?.blockId !== selected.value?.blockId ||
+      current?.sentence.id !== selected.value?.sentenceId
+    ) {
+      selected.value = current
+        ? { blockId: current.blockId, sentenceId: current.sentence.id }
+        : null;
+    }
   },
 );
 watch(selected, (value) => emit("select-sentence", value), { immediate: true });
@@ -79,7 +109,7 @@ defineExpose({ commitActive, selectSentence });
 </script>
 
 <template>
-  <div class="translation-canvas">
+  <div ref="root" class="translation-canvas">
     <header class="canvas-head">
       <span>{{ languageName(sourceLang) }}原文</span>
       <span>{{ languageName(targetLang) }}译文</span>
@@ -108,13 +138,8 @@ defineExpose({ commitActive, selectSentence });
       >
         <div class="source-cell" @click="selectSentence(block.id, sentence.id)">
           <span class="sentence-id">{{ sentence.id }}</span>
-          <p>
-            <template v-for="(part, index) in sentenceParts(sentence)" :key="index"
-              ><ruby v-if="part.kind === 'token' && part.token.phonetic"
-                >{{ part.text }}<rt>{{ part.token.phonetic }}</rt></ruby
-              ><template v-else>{{ part.text }}</template></template
-            >{{ sentence.text ? "" : "空句" }}
-          </p>
+          <AuthoredSentence v-if="sentence.text" :sentence="sentence" />
+          <p v-else>空句</p>
         </div>
 
         <div class="target-cell">

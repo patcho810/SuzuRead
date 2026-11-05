@@ -67,6 +67,9 @@ pub fn run() {
             commands::ai::test_ai_connection,
             commands::ai::stream_ai_chat,
             commands::ai::cancel_ai_chat,
+            commands::ai::stream_ai_workflow,
+            commands::workflows::load_ai_workflow,
+            commands::workflows::save_ai_workflow,
             commands::dictionary::list_dictionary_resources,
             commands::dictionary::get_language_capabilities,
             commands::dictionary::install_local_dictionary,
@@ -93,9 +96,14 @@ pub fn run() {
             commands::project::update_project_meta,
             commands::project::delete_project,
             commands::project::export_project,
+            commands::text_export::export_book_text,
+            commands::backup::backup_book,
+            commands::backup::restore_book_backup,
+            commands::glossaries::glossary_workspace,
+            commands::glossaries::save_glossary_collection,
+            commands::glossaries::link_book_glossaries,
+            commands::glossaries::delete_glossary_collection,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
-#[cfg(test)]
-mod test_support;

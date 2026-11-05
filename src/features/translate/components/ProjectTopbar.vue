@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { ArrowLeft, Bot, Download, History, Languages, Redo2, Save, Undo2 } from "@lucide/vue";
-import { NButton, NSelect, NTooltip } from "naive-ui";
+import { NButton, NDropdown, NSelect, NTooltip } from "naive-ui";
 import TypographySettings from "../../../components/reading/TypographySettings.vue";
 import type { ChapterMeta } from "../../../types/srpkg";
 
@@ -19,12 +19,24 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
   (e: "back" | "save" | "undo" | "redo" | "export" | "read"): void;
+  (e: "export-text", format: "txt" | "markdown", bilingual: boolean): void;
   (e: "update:currentChapterFile", value: string): void;
   (e: "update:showGlossary" | "update:showAi" | "update:showHistory", value: boolean): void;
 }>();
 const chapterOptions = computed(() =>
   props.chapters.map((chapter) => ({ label: chapter.title || chapter.id, value: chapter.file })),
 );
+const exportOptions = [
+  { key: "srpkg", label: "srpkg · 保留完整排版" },
+  { key: "txt-original", label: "TXT · 原文" },
+  { key: "txt-bilingual", label: "TXT · 双语" },
+  { key: "markdown-bilingual", label: "Markdown · 双语" },
+];
+function selectExport(key: string) {
+  if (key === "srpkg") emit("export");
+  else
+    emit("export-text", key.startsWith("markdown") ? "markdown" : "txt", key.endsWith("bilingual"));
+}
 </script>
 
 <template>
@@ -110,8 +122,10 @@ const chapterOptions = computed(() =>
       >
       <TypographySettings />
       <NButton size="small" :disabled="saving" @click="emit('read')">阅读</NButton>
-      <NButton size="small" type="primary" class="export-button" @click="emit('export')"
-        ><template #icon><Download :size="15" /></template><span>导出</span></NButton
+      <NDropdown :options="exportOptions" trigger="click" @select="selectExport"
+        ><NButton size="small" type="primary" class="export-button"
+          ><template #icon><Download :size="15" /></template><span>导出</span></NButton
+        ></NDropdown
       >
     </div>
   </header>

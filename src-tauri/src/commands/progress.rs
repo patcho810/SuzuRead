@@ -6,7 +6,7 @@
 
 use tauri::State;
 
-use crate::db::progress::{self, ReadingProgress};
+use crate::db::progress::{self, ReadingLocation, ReadingProgress};
 use crate::error::Result;
 use crate::state::AppState;
 
@@ -18,6 +18,7 @@ pub async fn save_reading_progress(
     chapter_id: String,
     block_id: Option<String>,
     scroll_ratio: f64,
+    location: Option<ReadingLocation>,
 ) -> Result<()> {
     progress::save(
         &state.pool,
@@ -25,6 +26,7 @@ pub async fn save_reading_progress(
         &chapter_id,
         block_id.as_deref(),
         scroll_ratio,
+        location.as_ref(),
     )
     .await
 }

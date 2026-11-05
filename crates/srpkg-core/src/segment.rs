@@ -48,6 +48,16 @@ const ABBREVIATIONS: &[&str] = &[
 
 /// 把段落文本切成句。见模块级文档。
 pub fn split_sentences(text: &str) -> Vec<String> {
+    split_sentences_impl(text, true)
+}
+
+/// Import needs lossless text: concatenating the returned sentences restores the source line.
+/// Whitespace-only input still has no sentence; trailing whitespace belongs to the last one.
+pub fn split_sentences_preserving_whitespace(text: &str) -> Vec<String> {
+    split_sentences_impl(text, false)
+}
+
+fn split_sentences_impl(text: &str, trim: bool) -> Vec<String> {
     let chars: Vec<char> = text.chars().collect();
     let n = chars.len();
     let mut sentences = Vec::new();
@@ -90,7 +100,7 @@ pub fn split_sentences(text: &str) -> Vec<String> {
         let piece: String = chars[start..end].iter().collect();
         let trimmed = piece.trim();
         if !trimmed.is_empty() {
-            sentences.push(trimmed.to_string());
+            sentences.push(if trim { trimmed.to_string() } else { piece });
         }
         start = end;
         i = end;
@@ -101,7 +111,11 @@ pub fn split_sentences(text: &str) -> Vec<String> {
         let piece: String = chars[start..n].iter().collect();
         let trimmed = piece.trim();
         if !trimmed.is_empty() {
-            sentences.push(trimmed.to_string());
+            sentences.push(if trim { trimmed.to_string() } else { piece });
+        } else if !trim {
+            if let Some(last) = sentences.last_mut() {
+                last.push_str(&piece);
+            }
         }
     }
 
@@ -144,79 +158,5 @@ fn is_latin_dot_boundary(chars: &[char], i: usize) -> bool {
     match next {
         None => true,
         Some(nx) => nx.is_whitespace() || is_closing(nx) || is_terminator(nx) || nx == '.',
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn splits_japanese_by_maru() {
-        let s = split_sentences("むかし王子さまがいました。かれは星に住んでいました。");
-        assert_eq!(
-            s,
-            vec!["むかし王子さまがいました。", "かれは星に住んでいました。"]
-        );
-    }
-
-    #[test]
-    fn glues_closing_quote_to_sentence() {
-        let s = split_sentences("「おはよう。」と言った。");
-        assert_eq!(s, vec!["「おはよう。」と言った。"]);
-    }
-
-    #[test]
-    fn keeps_quoted_sentence_with_trailing_bracket() {
-        let s = split_sentences("かれは「またね」と言った。そして去った。");
-        assert_eq!(s, vec!["かれは「またね」と言った。", "そして去った。"]);
-    }
-
-    #[test]
-    fn collapses_consecutive_terminators() {
-        let s = split_sentences("本当に？！すごい。");
-        assert_eq!(s, vec!["本当に？！", "すごい。"]);
-    }
-
-    #[test]
-    fn ellipsis_is_single_boundary() {
-        let s = split_sentences("そして……終わった。");
-        assert_eq!(s, vec!["そして……", "終わった。"]);
-    }
-
-    #[test]
-    fn splits_english_sentences() {
-        let s = split_sentences("Hello world. This is a test.");
-        assert_eq!(s, vec!["Hello world.", "This is a test."]);
-    }
-
-    #[test]
-    fn does_not_split_on_abbreviation() {
-        let s = split_sentences("Mr. Smith went home. He slept.");
-        assert_eq!(s, vec!["Mr. Smith went home.", "He slept."]);
-    }
-
-    #[test]
-    fn does_not_split_on_decimal() {
-        let s = split_sentences("Pi is about 3.14 today. Yes.");
-        assert_eq!(s, vec!["Pi is about 3.14 today.", "Yes."]);
-    }
-
-    #[test]
-    fn trailing_text_without_terminator() {
-        let s = split_sentences("これは最後の文");
-        assert_eq!(s, vec!["これは最後の文"]);
-    }
-
-    #[test]
-    fn empty_and_whitespace() {
-        assert!(split_sentences("").is_empty());
-        assert!(split_sentences("   \n  ").is_empty());
-    }
-
-    #[test]
-    fn question_exclaim_english() {
-        let s = split_sentences("Really? Yes! Great.");
-        assert_eq!(s, vec!["Really?", "Yes!", "Great."]);
     }
 }

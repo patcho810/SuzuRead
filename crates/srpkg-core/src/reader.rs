@@ -9,6 +9,7 @@
 //!   `Read::take(limit)` 边解压边计数；单文件超限或累计超限立即中止。
 //! - 数量：entry 数超 `max_entries` 直接拒绝。
 
+use std::collections::HashSet;
 use std::io::{Cursor, Read};
 
 use zip::ZipArchive;
@@ -30,6 +31,8 @@ pub struct SafeZipReader {
     archive: ZipArchive<Cursor<Vec<u8>>>,
     limits: Limits,
     manifest: Manifest,
+    read_entries: HashSet<String>,
+    total_read: u64,
 }
 
 impl SafeZipReader {
@@ -40,6 +43,15 @@ impl SafeZipReader {
 
     /// 用指定预算从内存字节打开：校验 entry 数、路径合法性，读取并解析 manifest。
     pub fn open_with_limits(bytes: Vec<u8>, limits: Limits) -> Result<Self> {
+        // zip 2.x collapses equal names into a map. Count the original directory
+        // records before trusting len(), otherwise duplicate entries are invisible.
+        let directory = ZipArchive::new(Cursor::new(bytes.as_slice()))?;
+        check_directory_records(
+            &bytes,
+            directory.central_directory_start(),
+            directory.len(),
+            limits.max_entries,
+        )?;
         let mut archive = ZipArchive::new(Cursor::new(bytes))?;
 
         if archive.len() > limits.max_entries {
@@ -47,6 +59,7 @@ impl SafeZipReader {
         }
 
         // 预扫所有 entry 名，尽早拒绝越界路径与非常规条目。
+        let mut names = HashSet::new();
         for i in 0..archive.len() {
             let entry = archive.by_index(i)?;
             // 目录条目本身不承载内容，跳过路径校验（其下文件仍会各自校验）。
@@ -55,21 +68,38 @@ impl SafeZipReader {
             }
             let name = entry.name();
             sanitize_entry_name(name)?;
+            if !names.insert(name.to_owned()) {
+                return Err(Error::InvalidPackage(format!(
+                    "duplicate zip entry: {name}"
+                )));
+            }
         }
 
         // 先读 manifest 决定是否继续。
-        let manifest_bytes = read_entry_capped(
-            &mut archive,
-            MANIFEST_PATH,
-            limits.max_manifest_uncompressed,
-        )?
-        .ok_or_else(|| Error::MissingEntry(MANIFEST_PATH.to_string()))?;
+        let manifest_limit = limits
+            .max_manifest_uncompressed
+            .min(limits.max_total_uncompressed);
+        let manifest_bytes = read_entry_capped(&mut archive, MANIFEST_PATH, manifest_limit)
+            .map_err(|error| {
+                total_limit_error(
+                    error,
+                    manifest_limit < limits.max_manifest_uncompressed,
+                    limits.max_total_uncompressed,
+                )
+            })?
+            .ok_or_else(|| Error::MissingEntry(MANIFEST_PATH.to_string()))?;
         let manifest: Manifest = serde_json::from_slice(&manifest_bytes)?;
+        let total_read = manifest_bytes.len() as u64;
+        if total_read > limits.max_total_uncompressed {
+            return Err(Error::TotalTooLarge(limits.max_total_uncompressed));
+        }
 
         Ok(Self {
             archive,
             limits,
             manifest,
+            read_entries: HashSet::from([MANIFEST_PATH.to_owned()]),
+            total_read,
         })
     }
 
@@ -87,13 +117,74 @@ impl SafeZipReader {
     /// 路径会先经 [`sanitize_entry_name`] 校验。entry 不存在返回 `Ok(None)`。
     pub fn read_entry(&mut self, path: &str) -> Result<Option<Vec<u8>>> {
         sanitize_entry_name(path)?;
-        read_entry_capped(&mut self.archive, path, self.limits.max_file_uncompressed)
+        let unread = !self.read_entries.contains(path);
+        let remaining = self
+            .limits
+            .max_total_uncompressed
+            .saturating_sub(self.total_read);
+        let limit = if unread {
+            remaining.min(self.limits.max_file_uncompressed)
+        } else {
+            self.limits.max_file_uncompressed
+        };
+        let bytes = read_entry_capped(&mut self.archive, path, limit).map_err(|error| {
+            total_limit_error(
+                error,
+                unread && remaining < self.limits.max_file_uncompressed,
+                self.limits.max_total_uncompressed,
+            )
+        })?;
+        if let Some(bytes) = &bytes {
+            if self.read_entries.insert(path.to_owned()) {
+                self.total_read += bytes.len() as u64;
+            }
+        }
+        Ok(bytes)
     }
 
     /// 读取章节 JSON 原始字节（不解析）。entry 不存在返回 `MissingEntry`。
     pub fn read_chapter_raw(&mut self, file: &str) -> Result<Vec<u8>> {
         self.read_entry(file)?
             .ok_or_else(|| Error::MissingEntry(file.to_string()))
+    }
+}
+
+fn check_directory_records(
+    bytes: &[u8],
+    start: u64,
+    unique_count: usize,
+    maximum: usize,
+) -> Result<()> {
+    let invalid = || Error::InvalidPackage("invalid zip central directory".into());
+    let mut offset = usize::try_from(start).map_err(|_| invalid())?;
+    let mut count = 0;
+    while bytes.get(offset..offset.saturating_add(4)) == Some(b"PK\x01\x02") {
+        let header = bytes
+            .get(offset..offset.checked_add(46).ok_or_else(invalid)?)
+            .ok_or_else(invalid)?;
+        let length = |index| usize::from(u16::from_le_bytes([header[index], header[index + 1]]));
+        offset = offset
+            .checked_add(46 + length(28) + length(30) + length(32))
+            .ok_or_else(invalid)?;
+        if offset > bytes.len() {
+            return Err(invalid());
+        }
+        count += 1;
+        if count > maximum {
+            return Err(Error::TooManyEntries(maximum));
+        }
+    }
+    if count != unique_count {
+        return Err(Error::InvalidPackage("duplicate zip entry names".into()));
+    }
+    Ok(())
+}
+
+fn total_limit_error(error: Error, total_is_limiting: bool, total_limit: u64) -> Error {
+    if total_is_limiting && matches!(error, Error::EntryTooLarge { .. }) {
+        Error::TotalTooLarge(total_limit)
+    } else {
+        error
     }
 }
 
@@ -150,7 +241,10 @@ fn read_entry_capped(
 
     // 读到 limit + 1 字节：若确实读出了 limit+1 字节，说明超限。
     let mut buf = Vec::new();
-    let read = entry.by_ref().take(limit + 1).read_to_end(&mut buf)? as u64;
+    let read = entry
+        .by_ref()
+        .take(limit.saturating_add(1))
+        .read_to_end(&mut buf)? as u64;
     if read > limit {
         return Err(Error::EntryTooLarge {
             name: name.to_string(),

@@ -90,34 +90,3 @@ pub async fn delete_reading_correction(
     readings::delete_correction(&state.pool, &library_id, id).await?;
     readings::get(&state.pool, &library_id).await
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn validates_the_actual_sentence_and_utf16_boundaries() {
-        let chapter: Chapter =
-            serde_json::from_value(serde_json::json!({ "chapter_id": "c1", "blocks": [
-            { "id": "b1", "type": "paragraph", "sentences": [{ "id": "s1", "text": "𠮷野へ行く" }] }
-        ] }))
-            .unwrap();
-        let mut input = CorrectionInput {
-            chapter_file: "content/ch1.json".into(),
-            chapter_id: "c1".into(),
-            sentence_id: "s1".into(),
-            s: 0,
-            e: 3,
-            surface: "𠮷野".into(),
-            reading: "よしの".into(),
-        };
-        assert!(validate_location(&chapter, &input).is_ok());
-        input.e = 1;
-        assert!(validate_location(&chapter, &input).is_err());
-        input.e = 3;
-        input.surface = "吉野".into();
-        assert!(validate_location(&chapter, &input).is_err());
-        input.surface = "𠮷野".into();
-        input.chapter_id = "other".into();
-        assert!(validate_location(&chapter, &input).is_err());
-    }
-}

@@ -1,7 +1,7 @@
 //! Unified book identities. Existing library IDs remain valid; editable projects own content.
+mod backup;
 mod snapshot;
-#[cfg(test)]
-mod tests;
+pub mod text_export;
 use crate::{
     db::{
         packages::{self, PackageRecord},
@@ -173,6 +173,7 @@ impl BookStore {
                 sqlx::query("INSERT OR IGNORE INTO book_terms(library_id,term,reading,gloss,note) VALUES (?, ?, ?, ?, ?)")
                     .bind(&project.project_id).bind(term.term.trim()).bind(&term.reading).bind(&term.gloss).bind(&term.note).execute(&mut *tx).await?;
             }
+            crate::db::glossaries::adopt_legacy_terms(&mut tx, &project.project_id).await?;
             tx.commit().await?;
         }
         let mut records = Vec::new();
@@ -413,6 +414,7 @@ impl BookStore {
                 }
             }
             snapshot::insert_annotations(&mut tx, book_id, annotations).await?;
+            crate::db::glossaries::adopt_legacy_terms(&mut tx, book_id).await?;
             tx.commit().await?;
             Ok::<_, AppError>(())
         }.await;

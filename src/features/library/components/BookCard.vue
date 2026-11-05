@@ -7,7 +7,7 @@ withDefaults(defineProps<{ pkg: PackageRecord; index?: number; compact?: boolean
   index: 0,
   compact: false,
 });
-const emit = defineEmits<{ (e: "click"): void; (e: "delete"): void }>();
+const emit = defineEmits<{ (e: "click"): void; (e: "delete"): void; (e: "backup"): void }>();
 </script>
 
 <template>
@@ -31,6 +31,14 @@ const emit = defineEmits<{ (e: "click"): void; (e: "delete"): void }>();
     </div>
     <div class="book-meta">
       <div class="book-title-line">
+        <button
+          class="book-menu"
+          type="button"
+          title="备份作品、编辑状态与术语表"
+          @click.stop="emit('backup')"
+        >
+          备份
+        </button>
         <h2 :title="pkg.title">{{ pkg.title }}</h2>
         <NPopconfirm @positive-click="emit('delete')">
           <template #trigger>

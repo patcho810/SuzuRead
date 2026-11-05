@@ -14,6 +14,7 @@ import {
 import ImportBookDialog from "./components/ImportBookDialog.vue";
 import { useAppCommandsStore } from "../../stores/appCommands";
 import BookCard from "./components/BookCard.vue";
+import { backupBook, restoreBookBackup } from "../../api/backup";
 
 const router = useRouter();
 const message = useMessage();
@@ -21,6 +22,27 @@ const commands = useAppCommandsStore();
 const packages = ref<PackageRecord[]>([]);
 const loading = ref(false);
 const importing = ref(false);
+const backupBusy = ref(false);
+async function onBackup(pkg?: PackageRecord) {
+  if (backupBusy.value) return;
+  backupBusy.value = true;
+  try {
+    if (pkg) {
+      if (await backupBook(pkg.library_id))
+        message.success("作品备份已保存，包含编辑状态、阅读位置和关联术语表。");
+    } else {
+      const restored = await restoreBookBackup();
+      if (restored) {
+        message.success(`已恢复为新副本《${restored.title}》`);
+        await refresh();
+      }
+    }
+  } catch (cause) {
+    message.error(String(cause));
+  } finally {
+    backupBusy.value = false;
+  }
+}
 const preview = ref<ImportPreview | null>(null);
 const language = ref<string | null>(null);
 let disposed = false;
@@ -129,6 +151,7 @@ onMounted(refresh);
     </header>
 
     <div class="library-toolbar">
+      <button class="surface-button" :disabled="backupBusy" @click="onBackup()">恢复备份</button>
       <NSelect
         v-model:value="language"
         clearable
@@ -216,6 +239,7 @@ onMounted(refresh);
         :compact="view === 'list'"
         @click="openReader(pkg)"
         @delete="onDelete(pkg)"
+        @backup="onBackup(pkg)"
       />
       <button v-if="view === 'grid'" class="add-book-card" type="button" @click="onImport">
         <div class="add-book-card__icon">

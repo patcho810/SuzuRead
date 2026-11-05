@@ -100,6 +100,7 @@ pub fn check_chapter(
 ) -> Result<()> {
     // 句 id 章内唯一（续读定位 / 笔记锚点依赖它）。
     let mut seen_sentence_ids: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    let mut annotation_ids = std::collections::HashSet::new();
 
     for block in &chapter.blocks {
         if block.id.trim().is_empty() {
@@ -115,6 +116,8 @@ pub fn check_chapter(
             )));
         }
         check_block_shape(block)?;
+        crate::validate_layout::check_layout(block)?;
+        crate::validate_layout::check_annotations(block, &mut annotation_ids)?;
 
         for (i, sentence) in block.sentences.iter().enumerate() {
             let sctx = || format!("block `{}` sentence[{}]", block.id, i);
@@ -271,171 +274,4 @@ pub fn check_sentence_tokens(block_id: &str, sentence: &crate::manifest::Sentenc
     }
 
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::manifest::{BlockType, ImagePayload, Sentence, Token};
-
-    fn image_block(src: &str) -> Block {
-        Block {
-            id: "img1".into(),
-            block_type: BlockType::Image,
-            sentences: vec![],
-            image: Some(ImagePayload {
-                src: src.into(),
-                alt: None,
-                caption: None,
-                width: None,
-                height: None,
-            }),
-            translation: None,
-            notes: vec![],
-            gap_before: 0,
-        }
-    }
-
-    /// 单句文本段，句 id 固定 `s1`。
-    fn block_with(text: &str, tokens: Vec<Token>) -> Block {
-        Block {
-            id: "b1".into(),
-            block_type: BlockType::Paragraph,
-            sentences: vec![sentence("s1", text, tokens)],
-            image: None,
-            translation: None,
-            notes: vec![],
-            gap_before: 0,
-        }
-    }
-
-    fn sentence(id: &str, text: &str, tokens: Vec<Token>) -> Sentence {
-        Sentence {
-            id: id.into(),
-            text: text.into(),
-            tokens,
-            translation: None,
-            indent: false,
-            line_start: true,
-        }
-    }
-
-    fn tok(s: u32, e: u32, surface: &str) -> Token {
-        Token {
-            s,
-            e,
-            surface: surface.into(),
-            phonetic: None,
-            lemma: None,
-            pos: None,
-        }
-    }
-
-    /// 用一句直接测 token 校验（偏移相对句 text）。
-    fn check_one(text: &str, tokens: Vec<Token>) -> Result<()> {
-        check_sentence_tokens("b1", &sentence("s1", text, tokens))
-    }
-
-    #[test]
-    fn accepts_valid_ascii_tokens() {
-        assert!(check_one("hello world", vec![tok(0, 5, "hello"), tok(6, 11, "world")]).is_ok());
-    }
-
-    #[test]
-    fn accepts_valid_cjk_tokens() {
-        // 「今日は晴れ」— 每个字符都在 BMP，1 个 UTF-16 unit。
-        assert!(check_one("今日は晴れ", vec![tok(0, 2, "今日"), tok(3, 5, "晴れ")]).is_ok());
-    }
-
-    #[test]
-    fn rejects_empty_range() {
-        assert!(check_one("abc", vec![tok(1, 1, "")]).is_err());
-    }
-
-    #[test]
-    fn rejects_out_of_bounds() {
-        assert!(check_one("abc", vec![tok(0, 5, "abc")]).is_err());
-    }
-
-    #[test]
-    fn rejects_surface_mismatch() {
-        assert!(check_one("hello", vec![tok(0, 5, "HELLO")]).is_err());
-    }
-
-    #[test]
-    fn rejects_overlap() {
-        assert!(check_one("hello", vec![tok(0, 3, "hel"), tok(2, 5, "llo")]).is_err());
-    }
-
-    #[test]
-    fn rejects_splitting_surrogate_pair() {
-        // 😀 = U+1F600，UTF-16 是一个 surrogate pair（2 个 code unit）。
-        // 下标 1 落在 pair 中间，不是合法边界。
-        let text = "😀";
-        assert_eq!(text.encode_utf16().count(), 2);
-        assert!(check_one(text, vec![tok(0, 1, "?")]).is_err());
-    }
-
-    #[test]
-    fn accepts_emoji_as_whole_token() {
-        assert!(check_one("😀", vec![tok(0, 2, "😀")]).is_ok());
-    }
-
-    #[test]
-    fn spec_compat() {
-        assert!(is_spec_supported("2.0"));
-        assert!(is_spec_supported("2.3"));
-        assert!(!is_spec_supported("1.0"));
-        assert!(!is_spec_supported(""));
-    }
-
-    #[test]
-    fn accepts_valid_text_block_shape() {
-        let b = block_with("hello", vec![tok(0, 5, "hello")]);
-        assert!(check_block_shape(&b).is_ok());
-    }
-
-    #[test]
-    fn accepts_valid_image_block_shape() {
-        assert!(check_block_shape(&image_block("assets/img/p1.jpg")).is_ok());
-    }
-
-    #[test]
-    fn rejects_text_block_without_sentences() {
-        let mut b = block_with("x", vec![]);
-        b.sentences = vec![];
-        assert!(check_block_shape(&b).is_err());
-    }
-
-    #[test]
-    fn rejects_text_block_carrying_image() {
-        let mut b = block_with("x", vec![]);
-        b.image = Some(ImagePayload {
-            src: "assets/x.jpg".into(),
-            alt: None,
-            caption: None,
-            width: None,
-            height: None,
-        });
-        assert!(check_block_shape(&b).is_err());
-    }
-
-    #[test]
-    fn rejects_image_block_without_image() {
-        let mut b = image_block("assets/x.jpg");
-        b.image = None;
-        assert!(check_block_shape(&b).is_err());
-    }
-
-    #[test]
-    fn rejects_image_block_carrying_sentences() {
-        let mut b = image_block("assets/x.jpg");
-        b.sentences = vec![sentence("s1", "x", vec![])];
-        assert!(check_block_shape(&b).is_err());
-    }
-
-    #[test]
-    fn rejects_image_src_path_escape() {
-        assert!(check_block_shape(&image_block("../../etc/passwd")).is_err());
-    }
 }

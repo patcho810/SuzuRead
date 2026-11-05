@@ -1,7 +1,9 @@
 // 与 crates/srpkg-core/src/manifest.rs 的 serde 结构一一对齐。
 // W1: 手写。计划中的 ts-rs 自动生成在后续接入，替换本文件。
 
-export const SPEC_VERSION = "2.1";
+import type { BlockLayout, RubyAnnotation, TextRange } from "./layout";
+
+export const SPEC_VERSION = "2.2";
 
 export interface Manifest {
   spec_version: string;
@@ -58,6 +60,10 @@ export interface Block {
    * 老 2.0 包无此字段，serde 缺省为 0。
    */
   gap_before: number;
+  /** Literal normalized whitespace from import; preserved by editing and export. */
+  source_spacing?: { before: string; after: string } | null;
+  /** Spec 2.2; absent on legacy packages. */
+  layout?: BlockLayout | null;
 }
 
 /** 句级单位：高亮 / 切换 / 双语对齐的基本粒度。token 偏移相对本句 text。 */
@@ -81,6 +87,7 @@ export interface Sentence {
    * 老 2.0 包无此字段，serde 缺省为 true（每句各自成行）。
    */
   line_start: boolean;
+  ruby?: RubyAnnotation[];
 }
 
 /** 图片块载荷。src 为包内相对路径，读取走 Tauri 命令返回字节，前端不直连文件系统。 */
@@ -111,6 +118,8 @@ export interface Translation {
 }
 
 export interface Note {
+  id?: string | null;
   text: string;
   anchor: string | null;
+  ranges?: TextRange[];
 }

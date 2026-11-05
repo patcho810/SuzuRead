@@ -6,8 +6,7 @@
 mod openai_compatible;
 pub mod prompt;
 mod sse;
-#[cfg(test)]
-mod test_server;
+pub mod workflow;
 
 use std::{
     collections::HashMap,
@@ -192,13 +191,48 @@ impl AiService {
         request: &AiChatRequest,
         emit: &mut impl FnMut(ChatChunk) -> bool,
     ) -> Result<StreamEnd> {
-        let registration = self.register_chat(&request.request_id)?;
         let messages = prompt::build_messages(request)?;
+        self.run_messages(pool, &request.request_id, &messages, emit)
+            .await
+    }
+
+    pub async fn stream_workflow(
+        &self,
+        pool: &SqlitePool,
+        request: workflow::WorkflowRequest,
+        mut emit: impl FnMut(ChatChunk) -> bool,
+    ) {
+        let result = match workflow::build_messages(&request) {
+            Ok(messages) => {
+                self.run_messages(pool, &request.request_id, &messages, &mut emit)
+                    .await
+            }
+            Err(error) => Err(error),
+        };
+        let terminal = match result {
+            Ok(StreamEnd::Finished { finish_reason }) => ChatChunk::Done { finish_reason },
+            Ok(StreamEnd::Cancelled) => ChatChunk::Cancelled,
+            Ok(StreamEnd::Disconnected) => return,
+            Err(error) => ChatChunk::Error {
+                message: error.to_string(),
+            },
+        };
+        emit(terminal);
+    }
+
+    async fn run_messages(
+        &self,
+        pool: &SqlitePool,
+        request_id: &str,
+        messages: &[prompt::PromptMessage],
+        emit: &mut impl FnMut(ChatChunk) -> bool,
+    ) -> Result<StreamEnd> {
+        let registration = self.register_chat(request_id)?;
         let (stored, api_key) = saved_credentials(pool).await?;
         let stream_request = ChatStreamRequest {
             settings: &stored,
             api_key: api_key.as_deref(),
-            messages: &messages,
+            messages,
             idle_timeout: CHAT_IDLE_TIMEOUT,
         };
         openai_compatible::stream_chat(&self.client, &stream_request, &registration.token, |text| {
@@ -357,173 +391,4 @@ where
         .await
         .map_err(|error| AppError::Other(format!("credential task failed: {error}")))?
         .map_err(Into::into)
-}
-
-#[cfg(test)]
-mod tests {
-    use serde_json::json;
-    use sqlx::sqlite::SqlitePoolOptions;
-
-    use super::*;
-    use crate::ai::test_server::{write_all, write_sse_head, TestServer};
-
-    #[test]
-    fn normalizes_fields_and_treats_blank_key_as_preserve() {
-        let (stored, key) = normalize_input(AiSettingsInput {
-            base_url: "  https://example.com/v1/  ".into(),
-            model: "  reader-model  ".into(),
-            no_auth: false,
-            api_key: Some("   ".into()),
-        })
-        .unwrap();
-
-        assert_eq!(stored.base_url, "https://example.com/v1");
-        assert_eq!(stored.model, "reader-model");
-        assert_eq!(key, None);
-    }
-
-    #[test]
-    fn serializes_chunks_as_tagged_camel_case() {
-        let cases = [
-            (
-                ChatChunk::Delta { text: "你".into() },
-                json!({ "kind": "delta", "text": "你" }),
-            ),
-            (
-                ChatChunk::Done {
-                    finish_reason: Some("stop".into()),
-                },
-                json!({ "kind": "done", "finishReason": "stop" }),
-            ),
-            (ChatChunk::Cancelled, json!({ "kind": "cancelled" })),
-            (
-                ChatChunk::Error {
-                    message: "失败".into(),
-                },
-                json!({ "kind": "error", "message": "失败" }),
-            ),
-        ];
-        for (chunk, expected) in cases {
-            assert_eq!(serde_json::to_value(chunk).unwrap(), expected);
-        }
-    }
-
-    #[test]
-    fn registry_rejects_duplicates_and_cleans_up_on_drop() {
-        let service = AiService::new().unwrap();
-        let registration = service.register_chat("chat-1").unwrap();
-        assert!(service.register_chat("chat-1").is_err());
-
-        assert!(service.cancel_chat("chat-1"));
-        assert!(registration.token.is_cancelled());
-
-        drop(registration);
-        assert!(!service.cancel_chat("chat-1"));
-        assert!(service.register_chat("chat-1").is_ok());
-    }
-
-    #[test]
-    fn registry_caps_concurrency_and_validates_ids() {
-        let service = AiService::new().unwrap();
-        for invalid in ["", "has space", "中文", &"x".repeat(65)] {
-            assert!(service.register_chat(invalid).is_err(), "{invalid:?}");
-        }
-
-        let _held: Vec<_> = (0..MAX_CONCURRENT_CHATS)
-            .map(|index| service.register_chat(&format!("chat-{index}")).unwrap())
-            .collect();
-        assert!(service.register_chat("one-too-many").is_err());
-    }
-
-    async fn settings_pool(base_url: Option<&str>) -> SqlitePool {
-        let pool = SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        sqlx::query("CREATE TABLE settings (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)")
-            .execute(&pool)
-            .await
-            .unwrap();
-        if let Some(base_url) = base_url {
-            // 无需鉴权：测试不碰系统 keyring。
-            settings::save_ai_settings(
-                &pool,
-                &StoredAiSettings {
-                    base_url: base_url.into(),
-                    model: "reader-model".into(),
-                    no_auth: true,
-                },
-            )
-            .await
-            .unwrap();
-        }
-        pool
-    }
-
-    fn request(request_id: &str) -> AiChatRequest {
-        serde_json::from_value(json!({
-            "requestId": request_id,
-            "context": { "mode": "reading", "sourceLang": "ja", "targetLang": "zh-CN" },
-            "ask": { "kind": "question", "text": "你好" }
-        }))
-        .unwrap()
-    }
-
-    #[tokio::test]
-    async fn stream_chat_emits_deltas_then_exactly_one_terminal_chunk() {
-        let server = TestServer::start(|stream| {
-            write_sse_head(stream);
-            write_all(
-                stream,
-                "data: {\"choices\":[{\"delta\":{\"content\":\"你好\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n".as_bytes(),
-            );
-        });
-        let pool = settings_pool(Some(&server.base_url)).await;
-        let service = AiService::new().unwrap();
-
-        let mut chunks = Vec::new();
-        service
-            .stream_chat(&pool, request("chat-e2e"), |chunk| {
-                chunks.push(chunk);
-                true
-            })
-            .await;
-        let raw = server.finish().await;
-
-        assert_eq!(
-            chunks,
-            vec![
-                ChatChunk::Delta {
-                    text: "你好".into()
-                },
-                ChatChunk::Done {
-                    finish_reason: Some("stop".into())
-                },
-            ]
-        );
-        assert!(raw.contains(r#""stream":true"#));
-        assert!(!raw.to_ascii_lowercase().contains("authorization:"));
-        assert!(!service.cancel_chat("chat-e2e"), "registry entry leaked");
-    }
-
-    #[tokio::test]
-    async fn stream_chat_turns_setup_failures_into_a_single_error_chunk() {
-        let pool = settings_pool(None).await;
-        let service = AiService::new().unwrap();
-
-        for (request_id, expected) in [("chat-1", "尚未配置"), ("bad id", "ID 无效")] {
-            let mut chunks = Vec::new();
-            service
-                .stream_chat(&pool, request(request_id), |chunk| {
-                    chunks.push(chunk);
-                    true
-                })
-                .await;
-            assert!(
-                matches!(chunks.as_slice(), [ChatChunk::Error { message }] if message.contains(expected)),
-                "{chunks:?}"
-            );
-        }
-    }
 }

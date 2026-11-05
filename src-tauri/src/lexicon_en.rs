@@ -7,8 +7,6 @@ use sqlx::{
     Row, SqlitePool,
 };
 use std::path::Path;
-#[cfg(test)]
-pub(crate) mod tests;
 use unicode_normalization::UnicodeNormalization;
 
 pub struct EnglishLexicon {

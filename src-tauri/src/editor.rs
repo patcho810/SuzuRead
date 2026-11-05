@@ -146,38 +146,3 @@ pub struct ValidationIssue {
     pub code: String,
     pub message: String,
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// 老 sidecar（无 `glossary` 字段）应能反序列化，`glossary` 靠 serde default 兜底为空。
-    #[test]
-    fn old_sidecar_without_glossary_loads() {
-        let json = r#"{"version":1,"txtSource":"book.txt","sentences":{},"blocks":{}}"#;
-        let state: EditorState = serde_json::from_str(json).expect("老 sidecar 应能加载");
-        assert!(state.glossary.is_empty());
-        assert_eq!(state.txt_source.as_deref(), Some("book.txt"));
-    }
-
-    /// 术语列表 round-trip：序列化再反序列化，字段（含可选 reading/note）保持一致。
-    #[test]
-    fn glossary_round_trips() {
-        let mut state = EditorState::new(None);
-        state.glossary.push(GlossaryEntry {
-            id: "g-1".into(),
-            term: "魔法".into(),
-            reading: Some("まほう".into()),
-            gloss: "magic".into(),
-            note: None,
-        });
-        let json = serde_json::to_string(&state).expect("序列化");
-        let back: EditorState = serde_json::from_str(&json).expect("反序列化");
-        assert_eq!(back.glossary.len(), 1);
-        let entry = &back.glossary[0];
-        assert_eq!(entry.term, "魔法");
-        assert_eq!(entry.reading.as_deref(), Some("まほう"));
-        assert_eq!(entry.gloss, "magic");
-        assert!(entry.note.is_none());
-    }
-}

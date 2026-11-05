@@ -1,18 +1,18 @@
 //! `.srpkg` 格式的 serde 结构定义 —— 打包侧与运行时的唯一契约。
 //!
 //! 对齐粒度为**句（sentence）**级：文本块由句数组构成，每句自带原文、分词、译文。
-//! 注音以包内预生成 tokens 承载；token 的 `s` / `e` 偏移是 **UTF-16 code unit**
+//! 词典读音由 tokens 承载；作品特殊注音另存 `Sentence.ruby`。token 的 `s` / `e` 是 **UTF-16 code unit**
 //! 下标（与 JS String 原生一致），**相对所属句的 `text`**（非段）。
 //!
 //! spec 2.0：由段级对齐升为句级对齐（破坏性变更）。历史演进见记忆 [[srpkg-block-model]]。
 
+use crate::layout::{BlockLayout, RubyAnnotation, TextRange};
 use serde::{Deserialize, Serialize};
 
 /// 当前支持的格式规范版本。
 ///
-/// 2.1：新增可选排版信号 `Sentence.indent` / `Block.gap_before`（皆 `#[serde(default)]`，
-/// 老 2.0 包照常加载）。major 相同即兼容，见 [[srpkg-block-model]]。
-pub const SPEC_VERSION: &str = "2.1";
+/// 2.2：新增可选块排版、特殊注音和注释范围；旧 2.x 包通过字段默认值兼容读取。
+pub const SPEC_VERSION: &str = "2.2";
 
 /// `manifest.json` —— 包元信息。
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -33,7 +33,7 @@ pub struct Manifest {
     #[serde(default)]
     pub features: Features,
     pub chapters: Vec<ChapterMeta>,
-    /// 预留扩展口（术语表等）。
+    /// 作品扩展元数据；AI 术语表独立保存在应用中，不写入作品包。
     #[serde(default)]
     pub extensions: serde_json::Value,
 }
@@ -98,6 +98,21 @@ pub struct Block {
     /// 放大块间留白，还原作者的大停顿。缺省 `0`（老 2.0 包无此字段即视为常规段距）。
     #[serde(default)]
     pub gap_before: u32,
+    /// Literal whitespace surrounding an imported text block. Newlines are normalized
+    /// to LF; unlike decorative paragraph margins, these characters belong to the work.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_spacing: Option<SourceSpacing>,
+    /// Optional authored layout. Old packages use ordinary flowing paragraphs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout: Option<BlockLayout>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SourceSpacing {
+    #[serde(default)]
+    pub before: String,
+    #[serde(default)]
+    pub after: String,
 }
 
 /// 句级单位 —— 高亮 / 切换 / 双语对齐的基本粒度。
@@ -129,6 +144,9 @@ pub struct Sentence {
     /// 缺省 `true`（老 2.0 包无此字段即每句各自成行，与升级前渲染一致）。
     #[serde(default = "default_true")]
     pub line_start: bool,
+    /// Special readings are part of the work, not a reader display mode.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ruby: Vec<RubyAnnotation>,
 }
 
 /// serde 默认值助手：`line_start` 缺省为 `true`（见字段说明）。
@@ -201,7 +219,12 @@ pub enum TranslatorKind {
 /// 译者注 / 术语注。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Note {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     pub text: String,
     #[serde(default)]
     pub anchor: Option<String>,
+    /// A note may cover multiple sentences in its owning block.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ranges: Vec<TextRange>,
 }

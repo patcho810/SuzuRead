@@ -4,13 +4,17 @@
 //! 查询历史通过独立命令归档、分页读取与删除。
 
 pub mod ai;
+pub mod backup;
 pub mod books;
 pub mod dictionary;
+pub mod glossaries;
 pub mod history;
 pub mod package;
 pub mod progress;
 pub mod project;
 pub mod readings;
+pub mod text_export;
+pub mod workflows;
 
 use serde::Serialize;
 

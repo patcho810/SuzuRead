@@ -26,6 +26,7 @@ const emit = defineEmits<{
   (e: "toggle-ai"): void;
   (e: "open-glossary"): void;
   (e: "open-dictionary" | "toggle-word-mode" | "edit"): void;
+  (e: "search"): void;
 }>();
 const chapterOptions = computed(() =>
   props.chapters.map((chapter) => ({ label: chapter.title, value: chapter.file })),
@@ -55,6 +56,7 @@ const chapterOptions = computed(() =>
     </div>
 
     <div class="reader-actions">
+      <NButton quaternary size="small" @click="emit('search')">搜索</NButton>
       <div class="progress-pill" :title="`本章阅读进度：${progressPercent}%`">
         <div class="progress-pill__bar">
           <i :style="{ width: `${progressPercent}%` }" />
@@ -88,13 +90,6 @@ const chapterOptions = computed(() =>
           @click="emit('update:viewMode', 'original')"
         >
           原文
-        </button>
-        <button
-          type="button"
-          :class="{ active: viewMode === 'ruby' }"
-          @click="emit('update:viewMode', 'ruby')"
-        >
-          注音
         </button>
         <button
           type="button"

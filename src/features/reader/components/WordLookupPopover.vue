@@ -127,16 +127,11 @@ onBeforeUnmount(() => {
         <span class="word-source"
           ><ExternalLink :size="12" /> {{ state.source ?? "离线词典" }}</span
         >
-        <button
-          v-if="state.token && state.sentence"
-          type="button"
-          class="ask-ai-btn"
-          @click="emit('ask-ai')"
-        >
+        <button v-if="state.token" type="button" class="ask-ai-btn" @click="emit('ask-ai')">
           <Sparkles :size="12" />问 AI
         </button>
         <button
-          v-if="canCorrect && state.token"
+          v-if="canCorrect && state.token && state.sentence"
           type="button"
           class="ask-ai-btn"
           @click="emit('correct-reading')"

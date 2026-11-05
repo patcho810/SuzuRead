@@ -1,7 +1,9 @@
-import { computed, type Ref } from "vue";
+import { computed, toRaw, type Ref } from "vue";
 import type { Chapter, Translation } from "../../../types/srpkg";
 import type { EditorState, GlossaryEntry } from "../../../types/editor";
 import * as edits from "../model/chapterEdits";
+import { applyContentEdit, type ContentEdit } from "../model/contentEdits";
+import { applyProposal, type ProposalEdit } from "../../workflows/model/proposals";
 import { useEditHistory, type EditSnapshot } from "../services/editHistory";
 
 const UNDO_LIMIT = 100;
@@ -131,9 +133,7 @@ export function useTranslateEditor({
   function undo() {
     const previous = history.undo(snapshot(), currentChapterFile.value);
     if (!previous) return;
-    chapter.value = previous.chapter;
-    editor.value = previous.editor;
-    markDirty();
+    restore(previous);
   }
 
   function confirmTranslation(blockId: string, sentenceId: string) {
@@ -145,20 +145,33 @@ export function useTranslateEditor({
   function redo() {
     const next = history.redo(snapshot(), currentChapterFile.value);
     if (!next) return;
-    chapter.value = next.chapter;
-    editor.value = next.editor;
+    restore(next);
+  }
+
+  function restore(saved: EditSnapshot) {
+    chapter.value = toRaw(saved.chapter);
+    const currentEditor = toRaw(editor.value);
+    // Navigation, validation and legacy glossary maintenance are not content edits.
+    editor.value = {
+      ...toRaw(saved.editor),
+      currentPosition: currentEditor.currentPosition,
+      lastValidation: currentEditor.lastValidation,
+      glossary: currentEditor.glossary,
+    };
     markDirty();
   }
 
   function addGlossaryEntry(entry?: Partial<Omit<GlossaryEntry, "id">>): string {
     const id = `g-${crypto.randomUUID()}`;
-    editor.value.glossary.push({
+    const added = {
       id,
       term: entry?.term ?? "",
       reading: entry?.reading ?? null,
       gloss: entry?.gloss ?? "",
       note: entry?.note ?? null,
-    });
+    };
+    const current = toRaw(editor.value);
+    editor.value = { ...current, glossary: [...current.glossary, added] };
     markDirty();
     return id;
   }
@@ -166,14 +179,19 @@ export function useTranslateEditor({
   function updateGlossaryEntry(id: string, patch: Partial<Omit<GlossaryEntry, "id">>) {
     const index = editor.value.glossary.findIndex((entry) => entry.id === id);
     if (index === -1) return;
-    editor.value.glossary[index] = { ...editor.value.glossary[index], ...patch };
+    const current = toRaw(editor.value);
+    editor.value = {
+      ...current,
+      glossary: current.glossary.map((entry) => (entry.id === id ? { ...entry, ...patch } : entry)),
+    };
     markDirty();
   }
 
   function removeGlossaryEntry(id: string) {
     const index = editor.value.glossary.findIndex((entry) => entry.id === id);
     if (index === -1) return;
-    editor.value.glossary.splice(index, 1);
+    const current = toRaw(editor.value);
+    editor.value = { ...current, glossary: current.glossary.filter((entry) => entry.id !== id) };
     markDirty();
   }
 
@@ -182,6 +200,10 @@ export function useTranslateEditor({
   }
 
   return {
+    acceptProposal: (blockId: string, expectedBlock: string, proposals: ProposalEdit[]) =>
+      apply((current, state) => applyProposal(current, state, blockId, expectedBlock, proposals)),
+    editContent: (edit: ContentEdit) =>
+      apply((current, state) => applyContentEdit(current, state, edit)),
     canUndo: history.canUndo,
     canRedo: history.canRedo,
     glossary: computed(() => editor.value.glossary),
