@@ -60,6 +60,11 @@ watch(
 </template>
 
 <style scoped>
+/* A single reading-width column, centred like the other pages rather than hugging the left. */
+.settings-route {
+  width: min(936px, 100%);
+}
+
 .settings-route > header {
   margin-bottom: 28px;
 }

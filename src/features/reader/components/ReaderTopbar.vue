@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { ArrowDownToLine, ArrowLeft, ArrowUpToLine, BookOpen, Bot } from "@lucide/vue";
-import { NButton, NSelect, NTooltip } from "naive-ui";
+import { ArrowLeft, Bot, MoreHorizontal, Search } from "@lucide/vue";
+import { NButton, NDropdown, NSelect, NTooltip } from "naive-ui";
+import type { DropdownOption } from "naive-ui";
 import TypographySettings from "../../../components/reading/TypographySettings.vue";
 import type { ChapterMeta } from "../../../types/srpkg";
 import type { ViewMode } from "../types";
+
+type MenuKey = "open-dictionary" | "open-glossary" | "toggle-word-mode" | "edit";
 
 const props = defineProps<{
   bookTitle: string;
@@ -20,26 +23,38 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: "update:viewMode", value: ViewMode): void;
   (e: "update:currentChapterFile", value: string): void;
-  (e: "jump-top"): void;
-  (e: "jump-bottom"): void;
-  (e: "back"): void;
-  (e: "toggle-ai"): void;
-  (e: "open-glossary"): void;
-  (e: "open-dictionary" | "toggle-word-mode" | "edit"): void;
-  (e: "search"): void;
+  (e: "back" | "toggle-ai" | "search" | MenuKey): void;
 }>();
+
 const chapterOptions = computed(() =>
   props.chapters.map((chapter) => ({ label: chapter.title, value: chapter.file })),
 );
+const modes: { value: ViewMode; label: string; title: string }[] = [
+  { value: "original", label: "原文", title: "只看原文" },
+  { value: "bilingual", label: "双语", title: "段落对照" },
+  { value: "interlinear", label: "逐句", title: "逐句对照" },
+];
+// Less frequent actions live in one menu instead of a row of buttons.
+const menuOptions = computed<DropdownOption[]>(() => [
+  { key: "open-dictionary", label: "查词典" },
+  { key: "open-glossary", label: "术语表" },
+  { type: "divider", key: "d1" },
+  {
+    key: "toggle-word-mode",
+    label: props.sentenceMode ? "开启点词查询" : "关闭点词查询",
+    disabled: props.modeSaving,
+  },
+  { key: "edit", label: "编辑译文", disabled: !props.canEdit },
+]);
 </script>
 
 <template>
   <header class="reader-topbar">
     <div class="reader-title">
-      <NTooltip trigger="hover">
+      <NTooltip placement="bottom">
         <template #trigger>
-          <NButton quaternary circle aria-label="返回书架" class="back-btn" @click="emit('back')">
-            <template #icon><ArrowLeft :size="17" /></template>
+          <NButton quaternary circle aria-label="返回书架" @click="emit('back')">
+            <template #icon><ArrowLeft :size="18" /></template>
           </NButton>
         </template>
         返回书架
@@ -56,237 +71,144 @@ const chapterOptions = computed(() =>
     </div>
 
     <div class="reader-actions">
-      <NButton quaternary size="small" @click="emit('search')">搜索</NButton>
-      <div class="progress-pill" :title="`本章阅读进度：${progressPercent}%`">
-        <div class="progress-pill__bar">
-          <i :style="{ width: `${progressPercent}%` }" />
-        </div>
-        <span class="progress-pill__text">{{ progressPercent }}%</span>
-      </div>
-
-      <div class="jump-actions">
-        <NTooltip>
-          <template #trigger>
-            <NButton quaternary size="small" aria-label="回到章首" @click="emit('jump-top')">
-              <template #icon><ArrowUpToLine :size="15" /></template>
-            </NButton>
-          </template>
-          回到章首
-        </NTooltip>
-        <NTooltip>
-          <template #trigger>
-            <NButton quaternary size="small" aria-label="跳到章尾" @click="emit('jump-bottom')">
-              <template #icon><ArrowDownToLine :size="15" /></template>
-            </NButton>
-          </template>
-          跳到章尾
-        </NTooltip>
-      </div>
-
-      <div class="mode-switch-segmented" role="group" aria-label="阅读视图模式">
+      <span class="reader-progress" :title="`本章阅读进度 ${progressPercent}%`">
+        {{ progressPercent }}%
+      </span>
+      <div class="mode-switch" role="group" aria-label="阅读模式">
         <button
+          v-for="mode in modes"
+          :key="mode.value"
           type="button"
-          :class="{ active: viewMode === 'original' }"
-          @click="emit('update:viewMode', 'original')"
+          :title="mode.title"
+          :aria-pressed="viewMode === mode.value"
+          @click="emit('update:viewMode', mode.value)"
         >
-          原文
-        </button>
-        <button
-          type="button"
-          :class="{ active: viewMode === 'bilingual' }"
-          @click="emit('update:viewMode', 'bilingual')"
-        >
-          双语
+          {{ mode.label }}
         </button>
       </div>
-
-      <NTooltip>
+      <NTooltip placement="bottom">
+        <template #trigger>
+          <NButton quaternary circle aria-label="书内搜索" @click="emit('search')">
+            <template #icon><Search :size="17" /></template>
+          </NButton>
+        </template>
+        书内搜索
+      </NTooltip>
+      <NTooltip placement="bottom">
         <template #trigger>
           <NButton
             quaternary
             circle
-            size="small"
             :type="aiOpen ? 'primary' : 'default'"
-            class="ai-toggle-btn"
-            :class="{ 'ai-toggle-btn--active': aiOpen }"
-            aria-label="切换 AI 句子分析"
+            aria-label="AI 伴读"
             @click="emit('toggle-ai')"
           >
-            <template #icon><Bot :size="16" /></template>
+            <template #icon><Bot :size="17" /></template>
           </NButton>
         </template>
-        AI 伴读与分析
+        AI 伴读
       </NTooltip>
-
       <TypographySettings />
-      <NButton size="small" quaternary @click="emit('open-dictionary')">查词</NButton>
-      <NButton
-        size="small"
-        quaternary
-        :loading="modeSaving"
-        :aria-pressed="sentenceMode"
-        @click="emit('toggle-word-mode')"
-        >{{ sentenceMode ? "句级" : "词级" }}</NButton
+      <NDropdown
+        trigger="click"
+        placement="bottom-end"
+        :options="menuOptions"
+        @select="(key: MenuKey) => emit(key)"
       >
-      <NButton size="small" :disabled="!canEdit" @click="emit('edit')">精译</NButton>
-      <NTooltip>
-        <template #trigger
-          ><NButton
-            quaternary
-            circle
-            size="small"
-            aria-label="本书词表"
-            @click="emit('open-glossary')"
-            ><template #icon><BookOpen :size="16" /></template></NButton
-        ></template>
-        本书词表
-      </NTooltip>
+        <NButton quaternary circle aria-label="更多">
+          <template #icon><MoreHorizontal :size="18" /></template>
+        </NButton>
+      </NDropdown>
     </div>
   </header>
 </template>
 
 <style scoped>
 .reader-topbar {
-  height: 56px;
+  height: 52px;
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
   border-bottom: 1px solid var(--r-border);
-  padding: 0 16px;
+  padding: 0 12px;
   background: var(--r-bar-bg);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
   user-select: none;
-  z-index: 20;
 }
 
 .reader-title,
 .reader-actions {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
 }
 
-.back-btn {
-  color: var(--r-text-dim);
-  transition: all var(--transition-base);
-}
-
-.back-btn:hover {
-  color: var(--r-text);
+.reader-actions {
+  flex-shrink: 0;
 }
 
 .reader-title > strong {
-  max-width: 260px;
+  max-width: 280px;
   overflow: hidden;
   color: var(--r-text-strong);
-  font-size: 14.5px;
+  font-size: 14px;
   font-weight: 650;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .chapter-select {
-  width: 170px;
+  width: 180px;
 }
 
-.reader-actions {
-  flex-shrink: 0;
-  gap: 12px;
-}
-
-.progress-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  background: var(--r-panel-bg);
-  border: 1px solid var(--r-border);
-  border-radius: var(--radius-full);
-  padding: 3px 10px 3px 8px;
-}
-
-.progress-pill__bar {
-  width: 50px;
-  height: 4px;
-  border-radius: 4px;
-  background: var(--r-border);
-  overflow: hidden;
-}
-
-.progress-pill__bar i {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  background: var(--r-accent);
-  transition: width 200ms ease;
-}
-
-.progress-pill__text {
-  font: 11px var(--font-label);
-  font-weight: 600;
-  color: var(--r-text-dim);
+.reader-progress {
+  margin-right: 4px;
+  color: var(--r-text-faint);
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
 
-.jump-actions {
+.mode-switch {
   display: flex;
-  align-items: center;
-  gap: 2px;
-}
-
-/* Segmented Mode Switch */
-.mode-switch-segmented {
-  display: flex;
-  background: var(--r-panel-bg);
+  margin-right: 4px;
   border: 1px solid var(--r-border);
   border-radius: var(--radius-sm);
   padding: 2px;
 }
 
-.mode-switch-segmented button {
+.mode-switch button {
   border: 0;
-  background: transparent;
+  border-radius: 5px;
+  padding: 3px 10px;
   color: var(--r-text-dim);
+  background: transparent;
   font-size: 12px;
-  font-weight: 550;
-  padding: 4px 10px;
-  border-radius: 6px;
   cursor: pointer;
-  transition: all var(--transition-base);
+  transition:
+    color var(--transition-base),
+    background var(--transition-base);
 }
 
-.mode-switch-segmented button:hover {
+.mode-switch button:hover {
   color: var(--r-text);
 }
 
-.mode-switch-segmented button.active {
+.mode-switch button[aria-pressed="true"] {
   color: var(--r-accent);
-  background: var(--r-bg);
-  box-shadow: var(--shadow-sm);
+  background: var(--r-panel-bg);
 }
 
-.ai-toggle-btn--active {
-  background: var(--r-chip-bg) !important;
-  color: var(--r-accent) !important;
-}
-
-@media (max-width: 1050px) {
-  .progress-pill {
+@media (max-width: 860px) {
+  .reader-progress {
     display: none;
   }
   .reader-title > strong {
-    max-width: 160px;
+    max-width: 140px;
   }
-}
-
-@media (max-width: 820px) {
   .chapter-select {
     width: 130px;
-  }
-  .jump-actions {
-    display: none;
   }
 }
 </style>

@@ -51,15 +51,16 @@ pub async fn cancel_ai_chat(state: State<'_, AppState>, request_id: String) -> R
     Ok(state.ai.cancel_chat(&request_id))
 }
 
+/// 一次性 AI 任务（译文基稿 / 结构判断）。事件协议与取消方式同 `stream_ai_chat`。
 #[tauri::command]
-pub async fn stream_ai_workflow(
+pub async fn stream_ai_task(
     state: State<'_, AppState>,
-    request: crate::ai::workflow::WorkflowRequest,
+    request: crate::ai::tasks::AiTaskRequest,
     on_event: Channel<ChatChunk>,
 ) -> Result<()> {
     state
         .ai
-        .stream_workflow(&state.pool, request, |chunk| on_event.send(chunk).is_ok())
+        .stream_task(&state.pool, request, |chunk| on_event.send(chunk).is_ok())
         .await;
     Ok(())
 }

@@ -1,111 +1,128 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch, nextTick, onMounted } from "vue";
-import { AlertTriangle, Check } from "@lucide/vue";
-import type { Chapter, Sentence } from "../../../types/srpkg";
-import type { EditorState } from "../../../types/editor";
+// 逐句对照的编辑区。章节按约 2500 字切成若干段，只渲染视口附近的段（与阅读页同一思路），
+// 所以一章几万句也能立即打开；每句自管草稿，打字只重绘这一行。
+import { computed, nextTick, provide, ref, watch } from "vue";
+import type { Chapter } from "../../../types/srpkg";
+import { numberedNotes, type NumberedNote } from "../../book-layout/model/annotations";
+import { splitSections } from "../../reader/model/flowSections";
 import { buildTranslationRows } from "../model/translationRows";
-import AuthoredSentence from "../../book-layout/components/AuthoredSentence.vue";
+import type { SourceTarget } from "../model/sourceMenu";
+import CanvasSection from "./canvas/CanvasSection.vue";
+import { canvasKey, type CanvasContext } from "./canvas/canvasContext";
+
+export interface RowSelection {
+  blockId: string;
+  sentenceId: string;
+}
 
 const props = defineProps<{
   chapter: Chapter;
-  editor: EditorState;
   sourceLang?: string;
   targetLang?: string;
   initialSelection?: { blockId: string; sentenceId: string | null } | null;
 }>();
-const languageName = (lang?: string) =>
-  ({ ja: "日语", en: "英语", zh: "中文" })[
-    lang?.toLowerCase().split(/[-_]/)[0] as "ja" | "en" | "zh"
-  ] ??
-  lang ??
-  "";
 const emit = defineEmits<{
   (e: "save-translation", blockId: string, sentenceId: string, text: string): void;
-  (e: "toggle-sentence-review", blockId: string, sentenceId: string, reviewNeeded: boolean): void;
-  (e: "confirm-translation", blockId: string, sentenceId: string): void;
-  /** 选中行变化（含切章后默认选中首句），供 AI 面板取当前句。 */
-  (e: "select-sentence", selection: { blockId: string; sentenceId: string } | null): void;
+  (e: "select-sentence", selection: RowSelection | null): void;
+  (e: "source-menu", target: SourceTarget, x: number, y: number): void;
+  (e: "edit-note", blockId: string, noteId: string): void;
 }>();
 
-const drafts = reactive<Record<string, string>>({});
+const SECTION_CHARS = 2500;
 const root = ref<HTMLElement | null>(null);
-const selected = ref<{ blockId: string; sentenceId: string } | null>(null);
-const sentences = computed(() => buildTranslationRows(props.chapter));
+const ctx: CanvasContext = { root, rows: new Map(), forcedSection: ref(null), rowHeight: ref(64) };
+provide(canvasKey, ctx);
 
-function resetDrafts() {
-  for (const key of Object.keys(drafts)) delete drafts[key];
-  for (const { sentence } of sentences.value)
-    drafts[sentence.id] = sentence.translation?.text ?? "";
-  const initial = props.initialSelection;
-  const first =
-    sentences.value.find(
-      (item) => item.blockId === initial?.blockId && item.sentence.id === initial?.sentenceId,
-    ) ?? sentences.value[0];
-  selected.value = first ? { blockId: first.blockId, sentenceId: first.sentence.id } : null;
-  void nextTick(scrollToSelection);
-}
-
-function scrollToSelection() {
-  if (selected.value)
-    root.value
-      ?.querySelector(`[data-sentence-id="${CSS.escape(selected.value.sentenceId)}"]`)
-      ?.scrollIntoView({ block: "center" });
-}
-onMounted(scrollToSelection);
-
-watch(() => props.chapter.chapter_id, resetDrafts, { immediate: true });
-// The parent only changes persisted translations through edits/undo/AI application.
-// Reconcile those values without discarding drafts on unrelated glossary changes.
-watch(
-  () =>
-    sentences.value.map(({ sentence }) => [sentence.id, sentence.translation?.text ?? ""] as const),
-  (next, old) => {
-    const previous = new Map(old);
-    for (const [id, text] of next) if (previous.get(id) !== text) drafts[id] = text;
-    const remaining = new Set(next.map(([id]) => id));
-    for (const id of Object.keys(drafts)) if (!remaining.has(id)) delete drafts[id];
-
-    // Structural edits may move or remove the selected sentence.
-    const current =
-      sentences.value.find((item) => item.sentence.id === selected.value?.sentenceId) ??
-      sentences.value[0];
-    if (
-      current?.blockId !== selected.value?.blockId ||
-      current?.sentence.id !== selected.value?.sentenceId
-    ) {
-      selected.value = current
-        ? { blockId: current.blockId, sentenceId: current.sentence.id }
-        : null;
-    }
-  },
+const sections = computed(() =>
+  splitSections(props.chapter.blocks, true, SECTION_CHARS).map((section) => {
+    const blocks = props.chapter.blocks.slice(section.start, section.end);
+    return {
+      ...section,
+      blocks,
+      sentenceCount: blocks.reduce((sum, block) => sum + Math.max(1, block.sentences.length), 0),
+    };
+  }),
 );
-watch(selected, (value) => emit("select-sentence", value), { immediate: true });
+/** Reading order of sentences, with the section that holds each one. */
+const order = computed(() => {
+  const rows = buildTranslationRows(props.chapter);
+  const sectionOfBlock = new Map<string, number>();
+  sections.value.forEach((section, index) => {
+    for (const block of section.blocks) sectionOfBlock.set(block.id, index);
+  });
+  const index = new Map(rows.map((row, i) => [row.sentence.id, i]));
+  return { rows, index, sectionOfBlock };
+});
+const notesByBlock = computed(() => {
+  const map = new Map<string, NumberedNote[]>();
+  for (const note of numberedNotes(props.chapter.blocks)) {
+    if (!map.has(note.blockId)) map.set(note.blockId, []);
+    map.get(note.blockId)!.push(note);
+  }
+  return map;
+});
 
-function sentenceState(sentenceId: string) {
-  return props.editor.sentences[sentenceId];
-}
+const selected = ref<RowSelection | null>(null);
+const selectedSection = computed(() =>
+  selected.value ? (order.value.sectionOfBlock.get(selected.value.blockId) ?? -1) : -1,
+);
 
-function commit(blockId: string, sentence: Sentence) {
-  const next = drafts[sentence.id] ?? "";
-  if (next !== (sentence.translation?.text ?? ""))
-    emit("save-translation", blockId, sentence.id, next);
-}
+const languageName = (lang?: string) =>
+  ({ ja: "日语", en: "英语", zh: "中文" })[lang?.toLowerCase().split(/[-_]/)[0] ?? ""] ??
+  lang ??
+  "";
 
 function commitActive() {
-  const current = selected.value;
-  if (!current) return;
-  const found = sentences.value.find(
-    (item) => item.blockId === current.blockId && item.sentence.id === current.sentenceId,
-  );
-  if (found) commit(found.blockId, found.sentence);
+  if (selected.value) ctx.rows.get(selected.value.sentenceId)?.commit();
 }
 
 function selectSentence(blockId: string, sentenceId: string) {
-  if (selected.value?.sentenceId !== sentenceId) commitActive();
+  if (selected.value?.sentenceId === sentenceId) return;
+  commitActive();
   selected.value = { blockId, sentenceId };
 }
 
-defineExpose({ commitActive, selectSentence });
+/** Make sure the selected row is rendered, then bring it into view. */
+async function scrollToSelection(block: "center" | "nearest" = "nearest") {
+  if (!selected.value) return;
+  ctx.forcedSection.value = selectedSection.value;
+  await nextTick();
+  ctx.rows.get(selected.value.sentenceId)?.element()?.scrollIntoView({ block });
+}
+
+async function move(fromId: string, direction: 1 | -1, caret: "start" | "end") {
+  const next = order.value.rows[(order.value.index.get(fromId) ?? -1) + direction];
+  if (!next) return;
+  selectSentence(next.blockId, next.sentence.id);
+  await scrollToSelection();
+  ctx.rows.get(next.sentence.id)?.focus(caret);
+}
+
+// Opening a chapter: restore the last position and show it in the middle.
+watch(
+  () => props.chapter.chapter_id,
+  () => {
+    const rows = order.value.rows;
+    const initial = rows[order.value.index.get(props.initialSelection?.sentenceId ?? "") ?? -1];
+    const first = initial ?? rows[0];
+    selected.value = first ? { blockId: first.blockId, sentenceId: first.sentence.id } : null;
+    void nextTick(() => scrollToSelection("center"));
+  },
+  { immediate: true },
+);
+// Structural edits can move or remove the selected sentence.
+watch(order, ({ rows, index }) => {
+  const current = selected.value && rows[index.get(selected.value.sentenceId) ?? -1];
+  const keep = current ?? rows[0];
+  if (
+    keep &&
+    (keep.sentence.id !== selected.value?.sentenceId || keep.blockId !== selected.value?.blockId)
+  )
+    selected.value = { blockId: keep.blockId, sentenceId: keep.sentence.id };
+});
+watch(selected, (value) => emit("select-sentence", value), { immediate: true });
+
+defineExpose({ commitActive, selectSentence, scrollToSelection });
 </script>
 
 <template>
@@ -114,284 +131,51 @@ defineExpose({ commitActive, selectSentence });
       <span>{{ languageName(sourceLang) }}原文</span>
       <span>{{ languageName(targetLang) }}译文</span>
     </header>
-
-    <section
-      v-for="block in chapter.blocks"
-      :key="block.id"
-      class="tc-block"
-      :data-block-id="block.id"
-    >
-      <div v-if="block.type === 'image'" class="tc-image">
-        <span>{{ block.image?.alt ?? block.image?.src ?? "包内图片" }}</span>
-      </div>
-
-      <div
-        v-for="sentence in block.sentences"
-        v-else
-        :key="sentence.id"
-        class="sentence-row"
-        :class="[
-          `sentence-row--${block.type}`,
-          { 'sentence-row--active': selected?.sentenceId === sentence.id },
-        ]"
-        :data-sentence-id="sentence.id"
-      >
-        <div class="source-cell" @click="selectSentence(block.id, sentence.id)">
-          <span class="sentence-id">{{ sentence.id }}</span>
-          <AuthoredSentence v-if="sentence.text" :sentence="sentence" />
-          <p v-else>空句</p>
-        </div>
-
-        <div class="target-cell">
-          <textarea
-            v-model="drafts[sentence.id]"
-            rows="2"
-            spellcheck="false"
-            :aria-label="`译文 ${sentence.id}`"
-            placeholder="输入对应译文"
-            @focus="selectSentence(block.id, sentence.id)"
-            @blur="commit(block.id, sentence)"
-            @keydown.ctrl.enter.prevent="commit(block.id, sentence)"
-            @keydown.meta.enter.prevent="commit(block.id, sentence)"
-          />
-          <div class="row-status">
-            <span v-if="!sentence.translation?.text.trim()">未译</span>
-            <span
-              v-else-if="
-                sentenceState(sentence.id)?.translated &&
-                !sentenceState(sentence.id)?.translationStale &&
-                !sentenceState(sentence.id)?.reviewNeeded
-              "
-              ><Check :size="12" />已确认</span
-            >
-            <button
-              v-else
-              type="button"
-              @click="
-                commit(block.id, sentence);
-                emit('confirm-translation', block.id, sentence.id);
-              "
-            >
-              待复核 · 确认译文
-            </button>
-            <small v-if="sentence.translation"
-              >{{ sentenceState(sentence.id)?.translationImported ? "包内译文 · " : ""
-              }}{{
-                sentence.translation.translator === "ai"
-                  ? "AI 生成"
-                  : sentence.translation.translator === "mt"
-                    ? "机器翻译"
-                    : "人工译文"
-              }}</small
-            >
-            <button
-              v-if="
-                sentenceState(sentence.id)?.translationStale ||
-                sentenceState(sentence.id)?.reviewNeeded
-              "
-              type="button"
-              :class="{ active: sentenceState(sentence.id)?.reviewNeeded }"
-              @click="
-                emit(
-                  'toggle-sentence-review',
-                  block.id,
-                  sentence.id,
-                  !sentenceState(sentence.id)?.reviewNeeded,
-                )
-              "
-            >
-              <AlertTriangle :size="12" />{{
-                sentenceState(sentence.id)?.reviewNeeded ? "待人工复核" : "译文已变化"
-              }}
-            </button>
-          </div>
-        </div>
-      </div>
-    </section>
+    <CanvasSection
+      v-for="(section, index) in sections"
+      :key="`${section.start}:${section.end}`"
+      :index="index"
+      :blocks="section.blocks"
+      :first-block="section.start"
+      :sentence-count="section.sentenceCount"
+      :active-id="selectedSection === index ? (selected?.sentenceId ?? null) : null"
+      :notes-by-block="notesByBlock"
+      @select="selectSentence"
+      @save="(b, s, t) => emit('save-translation', b, s, t)"
+      @move="move"
+      @menu="(target, x, y) => emit('source-menu', target, x, y)"
+      @note="(b, n) => emit('edit-note', b, n)"
+    />
+    <div class="canvas-tail" />
   </div>
 </template>
 
 <style scoped>
 .translation-canvas {
-  width: 100%;
+  height: 100%;
   min-width: 0;
+  overflow-y: auto;
+  overflow-anchor: auto;
 }
-
 .canvas-head {
   position: sticky;
   z-index: 2;
   top: 0;
-  height: 42px;
+  height: 36px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   border-bottom: 1px solid var(--r-border);
-  color: var(--r-text-dim);
-  background: var(--r-bar-bg);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  font: 11px var(--font-label);
-  font-weight: 600;
+  color: var(--r-text-faint);
+  background: var(--r-bg);
+  font: 600 11px var(--font-label);
   letter-spacing: 0.06em;
 }
-
 .canvas-head span {
   display: flex;
   align-items: center;
   padding: 0 24px;
 }
-
-.canvas-head span + span {
-  border-left: 1px solid var(--r-border);
-}
-
-.sentence-row {
-  min-width: 0;
-  min-height: 110px;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  border-bottom: 1px solid var(--r-border);
-  scroll-margin: 90px;
-  transition: background var(--transition-base);
-}
-
-.sentence-row--active {
-  background: var(--r-highlight);
-  box-shadow: inset 3px 0 0 var(--r-accent);
-}
-
-.source-cell,
-.target-cell {
-  min-width: 0;
-  padding: 18px 24px;
-}
-
-.source-cell {
-  cursor: text;
-}
-
-.target-cell {
-  border-left: 1px solid var(--r-border);
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-}
-
-.sentence-id {
-  display: block;
-  margin-bottom: 6px;
-  color: var(--r-text-faint);
-  font: 10px var(--font-label);
-  font-weight: 600;
-}
-
-.source-cell p {
-  margin: 0;
-  color: var(--r-text);
-  font-family: var(--font-reader);
-  font-size: 16.5px;
-  font-weight: 500;
-  line-height: 1.8;
-}
-rt {
-  font-size: 0.6em;
-  color: var(--r-text-dim);
-}
-
-.sentence-row--heading .source-cell p {
-  font-size: 19px;
-  font-weight: 700;
-}
-
-.target-cell textarea {
-  width: 100%;
-  min-height: 56px;
-  resize: vertical;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  padding: 8px 10px;
-  color: var(--r-text);
-  background: transparent;
-  font-family: var(--font-ui);
-  font-size: 15px;
-  line-height: 1.7;
-  transition: all var(--transition-base);
-}
-
-.target-cell textarea:hover {
-  border-color: var(--r-border);
-  background: var(--r-input-bg);
-}
-
-.target-cell textarea:focus {
-  border-color: var(--r-accent);
-  outline: none;
-  background: var(--r-input-bg);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--r-accent) 15%, transparent);
-}
-
-.target-cell textarea::placeholder {
-  color: var(--r-text-faint);
-}
-
-.row-status {
-  min-height: 20px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-top: 6px;
-}
-
-.row-status span,
-.row-status button {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  border: 0;
-  padding: 2px 6px;
-  border-radius: var(--radius-xs);
-  color: var(--r-text-faint);
-  background: transparent;
-  font-size: 10.5px;
-  font-weight: 500;
-}
-
-.row-status span {
-  color: var(--success);
-  background: color-mix(in srgb, var(--success) 12%, transparent);
-}
-
-.row-status button {
-  color: var(--r-accent);
-  background: var(--r-chip-bg);
-  cursor: pointer;
-  transition: all var(--transition-base);
-}
-
-.row-status button.active {
-  color: var(--danger);
-  background: color-mix(in srgb, var(--danger) 12%, transparent);
-}
-
-.tc-image {
-  min-height: 150px;
-  display: grid;
-  place-items: center;
-  border-bottom: 1px solid var(--r-border);
-  color: var(--r-text-faint);
-  background: var(--r-panel-bg);
-  font-size: 13px;
-}
-
-@media (max-width: 720px) {
-  .source-cell,
-  .target-cell {
-    padding: 14px;
-  }
-  .source-cell p {
-    font-size: 15px;
-  }
-  .target-cell textarea {
-    font-size: 14px;
-  }
+.canvas-tail {
+  height: 40vh;
 }
 </style>

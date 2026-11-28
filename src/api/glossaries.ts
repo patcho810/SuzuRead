@@ -1,5 +1,13 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { GlossaryEntry } from "../types/editor";
+
+/** 一条术语：原文 → 译名（可带读音与备注）。供 AI 参考，不进 srpkg。 */
+export interface GlossaryEntry {
+  id: string;
+  term: string;
+  reading?: string | null;
+  gloss: string;
+  note?: string | null;
+}
 
 export interface GlossaryCollection {
   id: string;

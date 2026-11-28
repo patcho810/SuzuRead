@@ -1,7 +1,7 @@
 import { computed, reactive, ref, shallowRef, toRaw } from "vue";
 import type { Chapter, Manifest } from "../../../types/srpkg";
 import { emptyEditorState, type EditorState } from "../../../types/editor";
-import { loadProject, loadProjectChapter, type ChapterIssue } from "../../../api/project";
+import { loadProject, loadProjectChapter } from "../../../api/project";
 import { useTranslateEditor } from "./useTranslateEditor";
 import {
   useTranslatePersistence,
@@ -32,7 +32,6 @@ export function useTranslateSession(
   const chapterLoading = ref(false);
   const saving = ref(false);
   const dirty = ref(false);
-  const issues = ref<ChapterIssue[]>([]);
   const errorMsg = ref<string | null>(null);
   let navigationVersion = 0;
 
@@ -44,7 +43,6 @@ export function useTranslateSession(
       editor,
       dirty,
       saving,
-      issues,
       errorMsg,
     },
     services.persistence,
@@ -122,7 +120,6 @@ export function useTranslateSession(
       projectId.value = id;
       manifest.value = bundle.manifest;
       editor.value = structuredClone(toRaw(bundle.editor ?? emptyEditorState()));
-      issues.value = editor.value.lastValidation ?? [];
       currentChapterFile.value = target;
       chapter.value = loaded;
     } catch (cause) {
@@ -150,7 +147,6 @@ export function useTranslateSession(
     chapterLoading.value = false;
     saving.value = false;
     dirty.value = false;
-    issues.value = [];
     errorMsg.value = null;
     editing.resetHistory();
   }
@@ -175,6 +171,13 @@ export function useTranslateSession(
     persistence.markDirty();
   }
 
+  /** The translator's standing instructions for this book; saved with the editor state. */
+  function setBrief(text: string) {
+    if ((editor.value.translationBrief ?? "") === text) return;
+    editor.value = { ...toRaw(editor.value), translationBrief: text };
+    persistence.markDirty();
+  }
+
   // reactive façade 保留页面现有的 session.xxx 调用方式，同时让 refs 在脚本中自动解包。
   return reactive({
     projectId,
@@ -185,36 +188,20 @@ export function useTranslateSession(
     chapterLoading,
     saving,
     dirty,
-    issues,
     errorMsg,
     chapters,
     canUndo: editing.canUndo,
     canRedo: editing.canRedo,
-    glossary: editing.glossary,
     open,
     loadChapterFile,
     flushSave: persistence.flushSave,
     reset,
     setPosition,
-    addGlossaryEntry: editing.addGlossaryEntry,
-    updateGlossaryEntry: editing.updateGlossaryEntry,
-    removeGlossaryEntry: editing.removeGlossaryEntry,
-    editSentenceText: editing.editSentenceText,
+    setBrief,
     editContent: editing.editContent,
-    acceptProposal: editing.acceptProposal,
+    editLines: editing.editLines,
     injectTranslation: editing.injectTranslation,
-    confirmTranslation: editing.confirmTranslation,
-    splitSentence: editing.splitSentence,
-    mergeSentences: editing.mergeSentences,
-    insertSentence: editing.insertSentence,
-    deleteSentence: editing.deleteSentence,
-    splitBlock: editing.splitBlock,
-    mergeBlocks: editing.mergeBlocks,
-    insertBlock: editing.insertBlock,
-    deleteBlock: editing.deleteBlock,
-    setBlockType: editing.setBlockType,
-    setBlockReviewNeeded: editing.setBlockReviewNeeded,
-    setSentenceReviewNeeded: editing.setSentenceReviewNeeded,
+    injectTranslations: editing.injectTranslations,
     undo: editing.undo,
     redo: editing.redo,
     save: persistence.save,

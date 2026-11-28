@@ -16,6 +16,8 @@ use tauri::{AppHandle, Emitter};
 use tokio::{io::AsyncWriteExt, sync::Mutex};
 use uuid::Uuid;
 
+use crate::fsutil::atomic_write;
+
 mod archive;
 mod catalog;
 mod local;
@@ -739,32 +741,6 @@ fn primary_subtag(language: &str) -> String {
         .next()
         .unwrap_or_default()
         .to_ascii_lowercase()
-}
-
-async fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
-    if let Some(parent) = path.parent() {
-        tokio::fs::create_dir_all(parent).await?;
-    }
-    let tmp = path.with_extension("tmp");
-    let backup = path.with_extension("bak");
-    tokio::fs::write(&tmp, bytes).await?;
-    let existed = tokio::fs::try_exists(path).await?;
-    if existed {
-        if tokio::fs::try_exists(&backup).await? {
-            tokio::fs::remove_file(&backup).await?;
-        }
-        tokio::fs::rename(path, &backup).await?;
-    }
-    if let Err(error) = tokio::fs::rename(&tmp, path).await {
-        if existed {
-            let _ = tokio::fs::rename(&backup, path).await;
-        }
-        return Err(error.into());
-    }
-    if existed {
-        let _ = tokio::fs::remove_file(backup).await;
-    }
-    Ok(())
 }
 
 async fn remove_managed_dir(root: &Path, path: &Path) -> Result<()> {

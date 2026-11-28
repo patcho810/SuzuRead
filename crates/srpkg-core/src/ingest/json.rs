@@ -122,3 +122,111 @@ fn build_chapter_from_source(src: SourceChapter) -> Chapter {
         blocks,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn full_format_is_used_as_is() {
+        let raw = br#"{
+            "chapter_id": "ch01",
+            "blocks": [
+                {
+                    "id": "ch01-b001",
+                    "type": "paragraph",
+                    "sentences": [
+                        { "id": "ch01-b001-s001", "text": "hola.", "tokens": [], "translation": null }
+                    ]
+                }
+            ]
+        }"#;
+        let chapter = load_chapter(raw).unwrap();
+        assert_eq!(chapter.chapter_id, "ch01");
+        assert_eq!(chapter.blocks.len(), 1);
+        assert_eq!(chapter.blocks[0].id, "ch01-b001");
+        assert_eq!(chapter.blocks[0].sentences.len(), 1);
+    }
+
+    #[test]
+    fn source_format_auto_splits_sentences() {
+        let raw = br#"{
+            "chapter_id": "ch01",
+            "paragraphs": [
+                { "kind": "paragraph", "text": "First. Second." }
+            ]
+        }"#;
+        let chapter = load_chapter(raw).unwrap();
+        assert_eq!(chapter.blocks.len(), 1);
+        let block = &chapter.blocks[0];
+        assert_eq!(block.id, "ch01-b001");
+        assert_eq!(block.block_type, BlockType::Paragraph);
+        assert_eq!(block.sentences.len(), 2);
+        // 首句 line_start，续句非行首；均不缩进（源格式一段整文）。
+        assert!(block.sentences[0].line_start);
+        assert!(!block.sentences[1].line_start);
+        assert!(block.sentences.iter().all(|s| !s.indent));
+        // 句 id 跨句连续编号。
+        assert_eq!(block.sentences[0].id, "ch01-b001-s001");
+        assert_eq!(block.sentences[1].id, "ch01-b001-s002");
+    }
+
+    #[test]
+    fn image_paragraph_becomes_image_block() {
+        let raw = br#"{
+            "chapter_id": "ch01",
+            "paragraphs": [
+                { "kind": "image", "src": "assets/img/flower.png", "alt": "flower", "caption": "a flower" }
+            ]
+        }"#;
+        let chapter = load_chapter(raw).unwrap();
+        assert_eq!(chapter.blocks.len(), 1);
+        let block = &chapter.blocks[0];
+        assert_eq!(block.block_type, BlockType::Image);
+        assert!(block.sentences.is_empty());
+        let img = block.image.as_ref().unwrap();
+        assert_eq!(img.src, "assets/img/flower.png");
+        assert_eq!(img.alt.as_deref(), Some("flower"));
+        assert_eq!(img.caption.as_deref(), Some("a flower"));
+    }
+
+    #[test]
+    fn block_index_counts_original_paragraph_position() {
+        // 图片段与被跳过的空文本段都占用序号，保证 id 随段落位置稳定。
+        let raw = br#"{
+            "chapter_id": "ch01",
+            "paragraphs": [
+                { "kind": "image", "src": "assets/a.png" },
+                { "kind": "paragraph", "text": "   " },
+                { "kind": "paragraph", "text": "Real text." }
+            ]
+        }"#;
+        let chapter = load_chapter(raw).unwrap();
+        // 空白段被跳过：只剩图片块 + 第三段的文本块。
+        assert_eq!(chapter.blocks.len(), 2);
+        assert_eq!(chapter.blocks[0].id, "ch01-b001"); // 图片
+        assert_eq!(chapter.blocks[1].id, "ch01-b003"); // 第三段（b002 是被跳过的空段）
+    }
+
+    #[test]
+    fn missing_both_fields_errors() {
+        let raw = br#"{ "chapter_id": "ch01" }"#;
+        assert!(load_chapter(raw).is_err());
+    }
+
+    #[test]
+    fn kind_defaults_and_maps_block_type() {
+        let raw = br#"{
+            "chapter_id": "ch01",
+            "paragraphs": [
+                { "kind": "heading", "text": "Title." },
+                { "kind": "note", "text": "A note." },
+                { "text": "Default kind." }
+            ]
+        }"#;
+        let chapter = load_chapter(raw).unwrap();
+        assert_eq!(chapter.blocks[0].block_type, BlockType::Heading);
+        assert_eq!(chapter.blocks[1].block_type, BlockType::Note);
+        assert_eq!(chapter.blocks[2].block_type, BlockType::Paragraph);
+    }
+}

@@ -28,20 +28,17 @@ pub struct EditorState {
     /// 续编定位。
     #[serde(default)]
     pub current_position: Option<EditPosition>,
-    /// 上次校验遗留的问题（导出 / 保存回填，供 UI 展示）。
+    /// 译者给本书的翻译要求（文体、人称等），生成 AI 基稿时附带。不进 srpkg。
     #[serde(default)]
-    pub last_validation: Vec<ValidationIssue>,
+    pub translation_brief: String,
     /// key = sentence.id，稀疏存储。
     #[serde(default)]
     pub sentences: HashMap<String, SentenceEditState>,
-    /// key = block.id，稀疏存储。
-    #[serde(default)]
-    pub blocks: HashMap<String, BlockEditState>,
     /// 已删除 id（防复用，避免笔记 / 进度锚点错位）。语义是集合，序列化为数组。
     #[serde(default)]
     pub deleted_ids: Vec<String>,
-    /// 本书术语列表（编辑期私有参考，导出时随 sidecar 丢弃，不进包）。
-    #[serde(default)]
+    /// 旧版本存在 sidecar 里的术语；只在启动迁移时读出并转入术语表，不再写回。
+    #[serde(default, skip_serializing)]
     pub glossary: Vec<GlossaryEntry>,
 }
 
@@ -51,57 +48,25 @@ impl Default for EditorState {
             version: EDITOR_STATE_VERSION,
             txt_source: None,
             current_position: None,
-            last_validation: Vec::new(),
+            translation_brief: String::new(),
             sentences: HashMap::new(),
-            blocks: HashMap::new(),
             deleted_ids: Vec::new(),
             glossary: Vec::new(),
         }
     }
 }
 
-impl EditorState {
-    /// 新建工程的初始 sidecar：只记 txt 来源文件名，其余全空（稀疏）。
-    pub fn new(txt_source: Option<String>) -> Self {
-        Self {
-            txt_source,
-            ..Self::default()
-        }
-    }
-}
-
-/// 单句编辑态。全 false = 默认（未译 / 未改 / 不 stale / 不需复核）。
+/// 单句编辑态。旧 sidecar 里的 translated / reviewNeeded 等字段读入时直接忽略。
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SentenceEditState {
-    /// Imported source is independent of whether a person later confirms it.
-    #[serde(default)]
-    pub translation_imported: bool,
-    /// 译文已人工注入 / 确认。
-    #[serde(default)]
-    pub translated: bool,
     /// 原文被改过。
     #[serde(default)]
     pub text_modified: bool,
     /// 改 text 后置真，重分词后清。
     #[serde(default)]
     pub tokens_stale: bool,
-    /// 原文已改但保留旧译文 → UI「原文已改，译文待复核」。
-    #[serde(default)]
-    pub translation_stale: bool,
-    /// 人工打标待复核。
-    #[serde(default)]
-    pub review_needed: bool,
 }
-
-/// 块编辑态。
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BlockEditState {
-    #[serde(default)]
-    pub review_needed: bool,
-}
-
 /// 一条术语：本书编辑期的常用参考（原文 → 译名 + 备注）。
 ///
 /// 存 sidecar，导出时随 editor.json 一起丢弃（不进包，读者看不到）。
@@ -145,4 +110,35 @@ pub struct ValidationIssue {
     pub sentence_id: Option<String>,
     pub code: String,
     pub message: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 老 sidecar（无 `glossary` 字段）应能反序列化，`glossary` 靠 serde default 兜底为空。
+    #[test]
+    fn old_sidecar_without_glossary_loads() {
+        let json = r#"{"version":1,"txtSource":"book.txt","sentences":{},"blocks":{}}"#;
+        let state: EditorState = serde_json::from_str(json).expect("老 sidecar 应能加载");
+        assert!(state.glossary.is_empty());
+        assert_eq!(state.txt_source.as_deref(), Some("book.txt"));
+    }
+
+    /// 旧 sidecar 里的术语与审校字段能读出（供迁移），但不会再写回。
+    #[test]
+    fn legacy_fields_are_read_but_not_written() {
+        let json = r#"{"version":1,"sentences":{"s1":{"translated":true,"reviewNeeded":true,"tokensStale":true}},
+            "blocks":{"b1":{"reviewNeeded":true}},"lastValidation":[],
+            "glossary":[{"id":"g-1","term":"魔法","reading":"まほう","gloss":"magic"}]}"#;
+        let state: EditorState = serde_json::from_str(json).expect("旧 sidecar 应能加载");
+        assert_eq!(state.glossary[0].reading.as_deref(), Some("まほう"));
+        assert!(state.sentences["s1"].tokens_stale);
+        let written = serde_json::to_value(&state).unwrap();
+        assert!(written.get("glossary").is_none());
+        assert_eq!(
+            written["sentences"]["s1"],
+            serde_json::json!({"textModified": false, "tokensStale": true})
+        );
+    }
 }

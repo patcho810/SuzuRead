@@ -1,191 +1,88 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
-import { ArrowUpRight, ChevronDown, Clock3, Library, RotateCw, Search, Trash2 } from "@lucide/vue";
-import { NInput, NPopconfirm, NSpin } from "naive-ui";
-import type { HistoryKind } from "../../api/history";
-import RichText from "../assistant/components/RichText.vue";
+import { ArrowUpRight, BookMarked, Search, X } from "@lucide/vue";
+import { NInput, NSpin } from "naive-ui";
+import type { HistoryRecord } from "../../api/history";
 import { historySourceRoute } from "./historyLocation";
 import { useQueryHistory } from "./useQueryHistory";
 
-const {
-  query,
-  kind,
-  items,
-  nextCursor,
-  loading,
-  error,
-  removing,
-  reload,
-  loadMore,
-  remove,
-  retry,
-} = useQueryHistory();
-const expanded = ref<number | null>(null);
-const filtered = computed(() => Boolean(query.value.trim()) || kind.value !== "all");
-const tabs: { value: HistoryKind | "all"; label: string }[] = [
-  { value: "all", label: "全部" },
-  { value: "word", label: "查词" },
-  { value: "sentence", label: "句子" },
-  { value: "question", label: "问答" },
-];
-const labels: Record<HistoryKind, string> = { word: "查词", sentence: "句子", question: "问答" };
-const dateFormat = new Intl.DateTimeFormat("zh-CN", {
-  month: "2-digit",
-  day: "2-digit",
-  year: "numeric",
-  hour: "2-digit",
-  minute: "2-digit",
-});
-function formatTime(value: string) {
+const { query, items, nextCursor, loading, error, reload, loadMore, remove } = useQueryHistory();
+
+const dateFormat = new Intl.DateTimeFormat("zh-CN", { month: "numeric", day: "numeric" });
+function formatDate(value: string) {
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : dateFormat.format(date);
+  return Number.isNaN(date.getTime()) ? "" : dateFormat.format(date);
 }
-function preview(value: string | null) {
-  return (
-    value
-      ?.replace(/[#*_`>]/g, "")
-      .replace(/\s+/g, " ")
-      .slice(0, 180) || "暂无结果内容"
-  );
+
+/** Stored dictionary text is "headword（reading）\nglosses…"; show the first gloss line. */
+function gloss(item: HistoryRecord) {
+  const lines = (item.translation ?? "").split("\n").filter((line) => line.trim());
+  return lines[1] ?? lines[0] ?? "";
 }
 </script>
 
 <template>
-  <div class="history-view route-view">
-    <header class="history-heading">
-      <div>
-        <h1 class="view-title">历史记录</h1>
-        <p class="view-description">回顾查词、句子解析与 AI 问答，随时回到原文</p>
-      </div>
-      <button class="surface-button" type="button" :disabled="loading" @click="reload">
-        <RotateCw :size="15" />刷新
-      </button>
-    </header>
-
-    <div class="history-toolbar">
+  <div class="lookups route-view">
+    <header class="lookups-head">
+      <h1 class="view-title">查词记录</h1>
       <NInput
         v-model:value="query"
         clearable
         :maxlength="200"
-        class="history-search"
-        placeholder="搜索原文、回答或书名"
-        aria-label="搜索历史记录"
+        class="lookups-search"
+        placeholder="搜索词语、释义或书名"
+        aria-label="搜索查词记录"
       >
-        <template #prefix><Search :size="16" /></template>
+        <template #prefix><Search :size="15" /></template>
       </NInput>
-      <div class="history-tabs" role="group" aria-label="历史类型">
-        <button
-          v-for="tab in tabs"
-          :key="tab.value"
-          type="button"
-          :aria-pressed="kind === tab.value"
-          @click="kind = tab.value"
-        >
-          {{ tab.label }}
-        </button>
-      </div>
+    </header>
+
+    <div v-if="error" class="lookups-error" role="alert">
+      {{ error }}<button type="button" @click="reload">重试</button>
     </div>
 
-    <div v-if="error" class="history-error" role="alert">
-      <span>{{ error }}</span>
-      <button type="button" :disabled="loading" @click="retry">重试</button>
-    </div>
-    <div
-      v-if="loading && !items.length"
-      class="history-loading"
-      role="status"
-      aria-label="正在读取历史记录"
-    >
-      <NSpin size="small" />正在读取历史记录…
-    </div>
+    <div v-if="loading && !items.length" class="lookups-state"><NSpin size="small" /></div>
 
-    <section v-else-if="!items.length && !error" class="history-empty">
-      <Clock3 :size="30" />
-      <h2>{{ filtered ? "没有找到匹配的记录" : "还没有保存的查询" }}</h2>
+    <section v-else-if="!items.length" class="lookups-state">
+      <BookMarked :size="28" />
       <p>
-        {{
-          filtered
-            ? "试试其他关键词，或切换到全部类型。"
-            : "成功查词或完成一次 AI 回答后，结果会自动保存在这里。"
-        }}
+        {{ query.trim() ? "没有匹配的记录" : "阅读时查过的词会自动记在这里，点击可以回到原句。" }}
       </p>
-      <button
-        v-if="filtered"
-        class="surface-button"
-        type="button"
-        @click="
-          query = '';
-          kind = 'all';
-        "
-      >
-        清除筛选
-      </button>
-      <RouterLink v-else class="surface-button surface-button--primary" :to="{ name: 'library' }"
-        ><Library :size="16" />前往书架</RouterLink
-      >
     </section>
 
-    <ol v-else class="history-list" aria-label="查询历史">
-      <li v-for="item in items" :key="item.id" class="history-entry">
-        <div class="entry-meta">
-          <span class="entry-kind">{{ labels[item.kind] ?? item.kind }}</span>
-          <span>{{ item.origin === "dictionary" ? "离线词典" : "AI" }}</span>
-          <time :datetime="item.createdAt">{{ formatTime(item.createdAt) }}</time>
-        </div>
-        <button
-          class="entry-toggle"
-          type="button"
-          :aria-expanded="expanded === item.id"
-          :aria-controls="'history-detail-' + item.id"
-          @click="expanded = expanded === item.id ? null : item.id"
+    <ol v-else class="lookups-list">
+      <li v-for="item in items" :key="item.id">
+        <RouterLink
+          v-if="historySourceRoute(item)"
+          :to="historySourceRoute(item)!"
+          class="lookup"
+          :title="item.context ?? undefined"
         >
-          <span
+          <span class="lookup__word"
             >{{ item.text }}<small v-if="item.phonetic">{{ item.phonetic }}</small></span
           >
-          <ChevronDown :size="17" :class="{ rotated: expanded === item.id }" />
-        </button>
-        <p v-if="expanded !== item.id" class="entry-preview">{{ preview(item.translation) }}</p>
-        <div v-else :id="'history-detail-' + item.id" class="entry-detail">
-          <blockquote v-if="item.context && item.context !== item.text">
-            {{ item.context }}
-          </blockquote>
-          <RichText v-if="item.origin === 'ai'" :text="item.translation ?? ''" />
-          <p v-else class="dictionary-answer">{{ item.translation }}</p>
+          <span class="lookup__gloss">{{ gloss(item) }}</span>
+          <span class="lookup__source">
+            {{ item.sourceTitle ?? "" }} · {{ formatDate(item.createdAt) }}
+            <ArrowUpRight :size="13" />
+          </span>
+        </RouterLink>
+        <div v-else class="lookup lookup--orphan">
+          <span class="lookup__word">{{ item.text }}</span>
+          <span class="lookup__gloss">{{ gloss(item) }}</span>
+          <span class="lookup__source">原书已移除</span>
         </div>
-        <footer class="entry-footer">
-          <span class="entry-source"
-            >{{ item.sourceTitle ?? "未关联来源"
-            }}<template v-if="item.chapterTitle"> · {{ item.chapterTitle }}</template></span
-          >
-          <div class="entry-actions">
-            <RouterLink
-              v-if="historySourceRoute(item)"
-              :to="historySourceRoute(item)!"
-              class="source-link"
-              >回到原文<ArrowUpRight :size="14"
-            /></RouterLink>
-            <span v-else class="source-unavailable">来源已不可用</span>
-            <NPopconfirm
-              positive-text="删除"
-              negative-text="保留"
-              @positive-click="remove(item.id)"
-            >
-              <template #trigger
-                ><button
-                  class="delete-button"
-                  type="button"
-                  :disabled="removing.has(item.id)"
-                  :aria-label="'删除记录：' + item.text.slice(0, 30)"
-                >
-                  <Trash2 :size="15" /></button
-              ></template>
-              删除这条查询记录？已保存的书籍和工程不受影响。
-            </NPopconfirm>
-          </div>
-        </footer>
+        <button
+          class="lookup__remove"
+          type="button"
+          :aria-label="`删除 ${item.text}`"
+          @click="remove(item.id)"
+        >
+          <X :size="14" />
+        </button>
       </li>
     </ol>
-    <div v-if="nextCursor !== null" class="history-pagination">
+
+    <div v-if="nextCursor !== null" class="lookups-more">
       <button type="button" class="surface-button" :disabled="loading" @click="loadMore">
         {{ loading ? "正在加载…" : "加载更多" }}
       </button>
@@ -194,243 +91,125 @@ function preview(value: string | null) {
 </template>
 
 <style scoped>
-.history-heading,
-.history-toolbar,
-.entry-footer,
-.entry-actions,
-.entry-meta {
+.lookups-head {
   display: flex;
   align-items: center;
   gap: 16px;
+  margin-bottom: 24px;
 }
-.history-heading,
-.history-toolbar,
-.entry-footer {
-  justify-content: space-between;
+.lookups-head .view-title {
+  flex: 1;
 }
-.history-heading > button {
-  flex-shrink: 0;
+.lookups-search {
+  width: 260px;
 }
-.history-toolbar {
-  margin: 24px 0 0;
-  padding-bottom: 20px;
-  border-bottom: 1px solid var(--border);
-}
-.history-search {
-  max-width: 400px;
-}
-.history-tabs {
+.lookups-error {
   display: flex;
-  gap: 2px;
-  padding: 3px;
-  border-radius: var(--radius-sm);
-  background: var(--surface-muted);
-  flex-shrink: 0;
+  gap: 12px;
+  margin-bottom: 16px;
+  color: var(--danger);
+  font-size: 13px;
 }
-.history-tabs button {
-  min-width: 52px;
-  min-height: 32px;
+.lookups-error button {
   border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-muted);
-  cursor: pointer;
-  font: inherit;
-  font-size: 12px;
-}
-.history-tabs button[aria-pressed="true"] {
+  padding: 0;
   color: var(--accent);
-  background: var(--surface);
-  font-weight: 600;
+  background: none;
+  cursor: pointer;
 }
-.history-empty,
-.history-loading {
-  min-height: 280px;
+.lookups-state {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
   gap: 12px;
+  padding: 80px 0;
   color: var(--text-muted);
-  text-align: center;
-}
-.history-empty h2 {
-  margin: 8px 0 0;
-  font-size: 18px;
-  color: var(--text);
-}
-.history-empty p {
-  margin: 0 0 12px;
   font-size: 13px;
 }
-.history-list {
-  list-style: none;
-  padding: 0;
+.lookups-list {
   margin: 0;
+  padding: 0;
+  list-style: none;
 }
-.history-entry {
-  padding: 24px 0;
+.lookups-list li {
+  position: relative;
   border-bottom: 1px solid var(--border);
-  min-width: 0;
 }
-.entry-meta {
-  gap: 12px;
-  color: var(--text-muted);
-  font-size: 11px;
+.lookup {
+  display: grid;
+  grid-template-columns: minmax(120px, 0.8fr) minmax(0, 2fr) auto;
+  align-items: baseline;
+  gap: 20px;
+  padding: 12px 40px 12px 8px;
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  text-decoration: none;
+  transition: background var(--transition-base);
 }
-.entry-meta time {
-  margin-left: auto;
+a.lookup:hover {
+  background: var(--surface-muted);
 }
-.entry-kind {
-  color: var(--accent);
+.lookup__word {
+  font-family: var(--font-reader);
+  font-size: 17px;
   font-weight: 600;
 }
-.entry-toggle {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 20px;
-  width: 100%;
-  padding: 12px 0 8px;
-  border: 0;
-  background: transparent;
-  text-align: left;
-  color: var(--text);
-  cursor: pointer;
-  font: inherit;
-  font-size: 16px;
-  line-height: 1.7;
-  overflow-wrap: anywhere;
-}
-.entry-toggle > span {
-  min-width: 0;
-}
-.entry-toggle svg {
-  flex-shrink: 0;
-  margin-top: 7px;
-}
-.entry-toggle small {
-  margin-left: 10px;
+.lookup__word small {
+  margin-left: 8px;
   color: var(--text-muted);
-  font-size: 12px;
-  font-weight: 400;
+  font: 12px var(--font-ui);
 }
-.rotated {
-  transform: rotate(180deg);
-}
-.entry-preview {
-  margin: 0 0 14px;
+.lookup__gloss {
+  overflow: hidden;
   color: var(--text-muted);
   font-size: 13px;
-  line-height: 1.8;
-  overflow-wrap: anywhere;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
-.entry-detail {
-  --r-accent: var(--accent);
-  --r-text-dim: var(--text-muted);
-  --r-border: var(--border);
-  margin: 8px 0 18px;
-  padding: 16px;
-  background: var(--surface-muted);
-  border-radius: var(--radius-sm);
-  font-size: 14px;
-  line-height: 1.9;
-  overflow-wrap: anywhere;
-}
-.entry-detail blockquote {
-  margin: 0 0 16px;
-  padding-left: 12px;
-  border-left: 2px solid var(--border-strong);
-  color: var(--text-muted);
-}
-.dictionary-answer {
-  white-space: pre-wrap;
-  margin: 0;
-}
-.entry-footer {
-  font-size: 12px;
-  color: var(--text-muted);
-}
-.entry-source {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.entry-actions {
-  gap: 12px;
-  flex-shrink: 0;
-}
-.source-link {
+.lookup__source {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  color: var(--accent);
+  gap: 4px;
+  color: var(--text-faint);
+  font-size: 12px;
+  white-space: nowrap;
 }
-.delete-button {
+.lookup--orphan .lookup__word {
+  color: var(--text-muted);
+}
+.lookup__remove {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  width: 24px;
+  height: 24px;
   display: grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
+  transform: translateY(-50%);
   border: 0;
   border-radius: var(--radius-xs);
-  background: transparent;
-  color: var(--text-muted);
+  color: var(--text-faint);
+  background: none;
+  opacity: 0;
   cursor: pointer;
 }
-.delete-button:hover {
+li:hover .lookup__remove,
+.lookup__remove:focus-visible {
+  opacity: 1;
+}
+.lookup__remove:hover {
   color: var(--danger);
   background: var(--surface-muted);
 }
-.history-error {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 16px 0;
-  color: var(--danger);
-  overflow-wrap: anywhere;
-}
-.history-error button {
-  border: 0;
-  background: transparent;
-  color: inherit;
-  text-decoration: underline;
-  cursor: pointer;
-  flex-shrink: 0;
-}
-.history-pagination {
+.lookups-more {
   display: flex;
   justify-content: center;
-  padding: 24px;
+  padding: 24px 0;
 }
-button:focus-visible,
-a:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 3px;
-}
-@media (max-width: 680px) {
-  .history-toolbar {
-    align-items: stretch;
-    flex-direction: column;
-  }
-  .history-search {
-    max-width: none;
-  }
-  .history-tabs button {
-    flex: 1;
-    min-height: 40px;
-  }
-  .entry-footer {
-    align-items: flex-start;
-    flex-direction: column;
-    gap: 8px;
-  }
-  .delete-button {
-    width: 40px;
-    height: 40px;
+@media (max-width: 760px) {
+  .lookup {
+    grid-template-columns: 1fr;
+    gap: 2px;
   }
 }
 </style>

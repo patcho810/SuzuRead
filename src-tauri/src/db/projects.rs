@@ -51,52 +51,6 @@ struct ProjectRow {
     updated_at: String,
 }
 
-/// 新建工程的入库参数。
-pub struct NewProject {
-    pub project_id: String,
-    pub title: String,
-    pub authors: Vec<String>,
-    pub source_lang: String,
-    pub target_lang: String,
-    pub dir_path: String,
-}
-
-/// 插入一条工程记录，返回其 `ProjectRecord`。
-pub async fn insert(pool: &SqlitePool, project: &NewProject) -> Result<ProjectRecord> {
-    let authors_json = serde_json::to_string(&project.authors).unwrap_or_else(|_| "[]".into());
-
-    sqlx::query(
-        "INSERT INTO projects \
-         (project_id, title, authors_json, source_lang, target_lang, dir_path) \
-         VALUES (?, ?, ?, ?, ?, ?)",
-    )
-    .bind(&project.project_id)
-    .bind(&project.title)
-    .bind(&authors_json)
-    .bind(&project.source_lang)
-    .bind(&project.target_lang)
-    .bind(&project.dir_path)
-    .execute(pool)
-    .await?;
-
-    get(pool, &project.project_id)
-        .await?
-        .ok_or_else(|| crate::error::AppError::Other("inserted project not found".into()))
-}
-
-/// 按 `project_id` 取单条记录。
-pub async fn get(pool: &SqlitePool, project_id: &str) -> Result<Option<ProjectRecord>> {
-    let row: Option<ProjectRow> = sqlx::query_as(
-        "SELECT project_id, title, authors_json, source_lang, target_lang, \
-         dir_path, created_at, updated_at \
-         FROM projects WHERE project_id = ?",
-    )
-    .bind(project_id)
-    .fetch_optional(pool)
-    .await?;
-    Ok(row.map(row_to_record))
-}
-
 /// 列出全部工程，最近更新在前。
 pub async fn list(pool: &SqlitePool) -> Result<Vec<ProjectRecord>> {
     let rows: Vec<ProjectRow> = sqlx::query_as(
@@ -109,16 +63,6 @@ pub async fn list(pool: &SqlitePool) -> Result<Vec<ProjectRecord>> {
     Ok(rows.into_iter().map(row_to_record).collect())
 }
 
-/// 取工程在内部存储中的目录路径（供命令层解析，前端不可见）。
-pub async fn dir_path(pool: &SqlitePool, project_id: &str) -> Result<Option<String>> {
-    let path: Option<String> =
-        sqlx::query_scalar("SELECT dir_path FROM projects WHERE project_id = ?")
-            .bind(project_id)
-            .fetch_optional(pool)
-            .await?;
-    Ok(path)
-}
-
 /// 更新最近修改时间（保存章节 / 编辑态后调用）。
 pub async fn touch_updated(pool: &SqlitePool, project_id: &str) -> Result<()> {
     sqlx::query("UPDATE projects SET updated_at = datetime('now') WHERE project_id = ?")
@@ -126,40 +70,4 @@ pub async fn touch_updated(pool: &SqlitePool, project_id: &str) -> Result<()> {
         .execute(pool)
         .await?;
     Ok(())
-}
-
-/// 受控地更新元信息（标题 / 作者 / 语言），顺带刷新 updated_at。
-pub async fn update_meta(
-    pool: &SqlitePool,
-    project_id: &str,
-    title: &str,
-    authors: &[String],
-    source_lang: &str,
-    target_lang: &str,
-) -> Result<()> {
-    let authors_json = serde_json::to_string(authors).unwrap_or_else(|_| "[]".into());
-    sqlx::query(
-        "UPDATE projects SET \
-           title = ?, authors_json = ?, source_lang = ?, target_lang = ?, \
-           updated_at = datetime('now') \
-         WHERE project_id = ?",
-    )
-    .bind(title)
-    .bind(&authors_json)
-    .bind(source_lang)
-    .bind(target_lang)
-    .bind(project_id)
-    .execute(pool)
-    .await?;
-    Ok(())
-}
-
-/// 删除一条工程记录，返回其内部存储目录路径（供调用方删目录）。
-pub async fn delete(pool: &SqlitePool, project_id: &str) -> Result<Option<String>> {
-    let path = dir_path(pool, project_id).await?;
-    sqlx::query("DELETE FROM projects WHERE project_id = ?")
-        .bind(project_id)
-        .execute(pool)
-        .await?;
-    Ok(path)
 }

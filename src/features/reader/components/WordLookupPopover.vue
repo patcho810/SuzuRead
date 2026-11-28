@@ -1,23 +1,19 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, type CSSProperties } from "vue";
-import { BookOpen, ExternalLink, Pencil, Settings, Sparkles, X } from "@lucide/vue";
+import { BookOpen, ExternalLink, Settings, Sparkles, X } from "@lucide/vue";
 import type { DictionaryLookupState } from "../composables/useDictionaryLookup";
 import type { TokenAnchor } from "../types";
-import type { BookTerm } from "../../../api/readings";
 import DictionaryResults from "./DictionaryResults.vue";
 
 const props = defineProps<{
   state: DictionaryLookupState;
   anchor: TokenAnchor;
-  bookTerm?: BookTerm | null;
-  canCorrect?: boolean;
 }>();
 const emit = defineEmits<{
   (e: "close"): void;
   (e: "settings"): void;
   /** 让 AI 结合所在句解释这个词。 */
   (e: "ask-ai"): void;
-  (e: "correct-reading"): void;
 }>();
 const root = ref<HTMLElement | null>(null);
 let listenerTimer: ReturnType<typeof setTimeout> | null = null;
@@ -75,11 +71,6 @@ onBeforeUnmount(() => {
       </header>
 
       <div class="word-body">
-        <div v-if="bookTerm" class="book-term">
-          <strong>本书词表</strong>
-          <p v-if="bookTerm.gloss">{{ bookTerm.gloss }}</p>
-          <p v-if="bookTerm.note">{{ bookTerm.note }}</p>
-        </div>
         <div
           v-if="state.status === 'loading'"
           class="word-loading"
@@ -129,14 +120,6 @@ onBeforeUnmount(() => {
         >
         <button v-if="state.token" type="button" class="ask-ai-btn" @click="emit('ask-ai')">
           <Sparkles :size="12" />问 AI
-        </button>
-        <button
-          v-if="canCorrect && state.token && state.sentence"
-          type="button"
-          class="ask-ai-btn"
-          @click="emit('correct-reading')"
-        >
-          <Pencil :size="12" />修正读音
         </button>
       </footer>
     </section>
@@ -307,7 +290,7 @@ onBeforeUnmount(() => {
 
 .word-state button:hover {
   background: var(--accent);
-  color: #ffffff;
+  color: var(--on-accent);
 }
 
 .word-state--error p {
@@ -436,7 +419,7 @@ onBeforeUnmount(() => {
 }
 
 .ask-ai-btn:hover {
-  color: #ffffff;
+  color: var(--on-accent);
   background: var(--accent);
 }
 

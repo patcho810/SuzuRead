@@ -1,6 +1,6 @@
 import type { Chapter, ChapterMeta } from "../../types/srpkg";
 import { numberedNotes } from "../book-layout/model/annotations";
-import type { TextLocation } from "../book-layout/model/pagePositions";
+import type { TextLocation } from "../../types/layout";
 import { sentenceText, type SentenceTextRange } from "../book-layout/model/sentenceText";
 
 export interface BookSearchMatch extends TextLocation {

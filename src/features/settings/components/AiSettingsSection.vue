@@ -148,7 +148,7 @@ onMounted(() => void ai.load());
 <style scoped>
 .ai-loading,
 .ai-settings-body {
-  border-top: 1px solid color-mix(in srgb, var(--n-border-color, #d8d8d2) 68%, transparent);
+  border-top: 1px solid var(--border);
   padding: 20px 2px 24px;
 }
 

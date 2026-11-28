@@ -1,17 +1,10 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { NModal } from "naive-ui";
-import type { TextRange } from "../../../types/layout";
+import { NButton, NInput, NModal, NRadioButton, NRadioGroup } from "naive-ui";
 import type { Block } from "../../../types/srpkg";
 import type { ContentEdit } from "../model/contentEdits";
+import type { AnnotationDraft } from "../model/sourceMenu";
 
-export interface AnnotationDraft {
-  kind: "note" | "ruby";
-  id: string;
-  ranges: TextRange[];
-  text: string;
-  style?: "above" | "parentheses";
-}
 const props = defineProps<{ block: Block; draft: AnnotationDraft | null }>();
 const emit = defineEmits<{ (event: "save", edit: ContentEdit): void; (event: "close"): void }>();
 const text = ref("");
@@ -69,66 +62,64 @@ function save() {
     :show="Boolean(draft)"
     preset="card"
     :title="draft?.kind === 'note' ? '编辑注释' : '编辑特殊注音'"
-    style="width: min(560px, 90vw)"
-    @close="emit('close')"
+    style="width: min(520px, 92vw)"
     @update:show="!$event && emit('close')"
   >
-    <form class="annotation-form" @submit.prevent="save">
-      <blockquote>{{ selectedText }}</blockquote>
-      <label
-        >内容<textarea
-          v-model="text"
-          rows="5"
-          required
-          :maxlength="draft?.kind === 'ruby' ? 1000 : undefined"
-        />
-      </label>
-      <label v-if="draft?.kind === 'ruby'"
-        >显示方式<select v-model="style">
-          <option value="above">原文上方</option>
-          <option value="parentheses">原文后括号</option>
-        </select></label
-      >
-      <div>
-        <button type="button" @click="emit('close')">取消</button
-        ><button type="submit">应用</button>
+    <blockquote class="annotation-source">{{ selectedText }}</blockquote>
+
+    <label class="annotation-label" for="annotation-text">
+      {{ draft?.kind === "note" ? "注释内容" : "注音" }}
+    </label>
+    <NInput
+      id="annotation-text"
+      v-model:value="text"
+      type="textarea"
+      :autosize="draft?.kind === 'ruby' ? { minRows: 1, maxRows: 4 } : { minRows: 3, maxRows: 10 }"
+      :maxlength="draft?.kind === 'ruby' ? 1000 : undefined"
+      @keydown.ctrl.enter.prevent="save"
+    />
+
+    <template v-if="draft?.kind === 'ruby'">
+      <label class="annotation-label">显示方式</label>
+      <NRadioGroup v-model:value="style" size="small">
+        <NRadioButton value="above">原文上方</NRadioButton>
+        <NRadioButton value="parentheses">原文后括号</NRadioButton>
+      </NRadioGroup>
+    </template>
+
+    <template #action>
+      <div class="actions">
+        <NButton @click="emit('close')">取消</NButton>
+        <NButton type="primary" :disabled="!text.trim()" @click="save">应用</NButton>
       </div>
-    </form>
+    </template>
   </NModal>
 </template>
 
 <style scoped>
-.annotation-form {
-  display: grid;
-  gap: 16px;
-}
-blockquote {
+.annotation-source {
+  max-height: 140px;
   margin: 0;
-  padding: 8px 12px;
-  border-left: 3px solid currentColor;
-  white-space: pre-wrap;
-  max-height: 180px;
   overflow: auto;
+  border-left: 3px solid var(--accent);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  padding: 8px 12px;
+  color: var(--text);
+  background: var(--surface-muted);
+  font-family: var(--font-reader);
+  font-size: 15px;
+  line-height: 1.7;
+  white-space: pre-wrap;
 }
-label {
-  display: grid;
-  gap: 6px;
+.annotation-label {
+  display: block;
+  margin: 14px 0 6px;
+  color: var(--text-muted);
+  font-size: 13px;
 }
-textarea,
-select,
-button {
-  font: inherit;
-  color: inherit;
-  background: transparent;
-  border: 1px solid currentColor;
-  border-radius: 4px;
-  padding: 8px;
-}
-textarea {
-  resize: vertical;
-}
-button {
-  margin-right: 8px;
-  cursor: pointer;
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }
 </style>

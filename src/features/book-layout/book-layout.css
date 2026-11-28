@@ -59,6 +59,8 @@
 .book-layout .book-reading-group {
   display: inline-block;
   white-space: nowrap;
+  /* An inline-block would re-apply the paragraph's first-line indent inside itself. */
+  text-indent: 0;
 }
 .book-layout .book-authored-reading {
   user-select: none;

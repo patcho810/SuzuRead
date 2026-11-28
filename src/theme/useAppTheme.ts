@@ -22,6 +22,7 @@ function applyThemeCssVariables(palette: ThemePalette) {
   root.style.setProperty("--accent-hover", colors.accentHover);
   root.style.setProperty("--accent-pressed", colors.accentPressed);
   root.style.setProperty("--accent-soft", colors.accentSoft);
+  root.style.setProperty("--on-accent", colors.onAccent);
   root.style.setProperty("--bg", colors.bg);
   root.style.setProperty("--surface", colors.surface);
   root.style.setProperty("--surface-raised", colors.surfaceRaised);

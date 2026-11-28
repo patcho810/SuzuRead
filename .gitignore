@@ -20,6 +20,7 @@ __pycache__/
 !LICENSE*
 !COPYING*
 !NOTICE*
+!CLAUDE.md
 
 # Local tests, fixtures and reports
 *.test.*

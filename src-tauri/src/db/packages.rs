@@ -55,18 +55,6 @@ struct PackageRow {
     last_opened_at: Option<String>,
 }
 
-/// 新增包的入库参数。
-pub struct NewPackage {
-    pub library_id: String,
-    pub manifest_package_id: Option<String>,
-    pub file_path: String,
-    pub title: String,
-    pub authors: Vec<String>,
-    pub source_lang: String,
-    pub target_lang: String,
-    pub checksum: String,
-}
-
 /// 按 checksum 查已存在的包（去重用）。命中返回其记录。
 pub async fn find_by_checksum(pool: &SqlitePool, checksum: &str) -> Result<Option<PackageRecord>> {
     let row: Option<PackageRow> = sqlx::query_as(
@@ -78,32 +66,6 @@ pub async fn find_by_checksum(pool: &SqlitePool, checksum: &str) -> Result<Optio
     .fetch_optional(pool)
     .await?;
     Ok(row.map(row_to_record))
-}
-
-/// 插入一条包记录，返回其 `PackageRecord`。
-pub async fn insert(pool: &SqlitePool, pkg: &NewPackage) -> Result<PackageRecord> {
-    let authors_json = serde_json::to_string(&pkg.authors).unwrap_or_else(|_| "[]".into());
-
-    sqlx::query(
-        "INSERT INTO packages \
-         (library_id, manifest_package_id, file_path, title, authors_json, \
-          source_lang, target_lang, checksum) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-    )
-    .bind(&pkg.library_id)
-    .bind(&pkg.manifest_package_id)
-    .bind(&pkg.file_path)
-    .bind(&pkg.title)
-    .bind(&authors_json)
-    .bind(&pkg.source_lang)
-    .bind(&pkg.target_lang)
-    .bind(&pkg.checksum)
-    .execute(pool)
-    .await?;
-
-    get(pool, &pkg.library_id)
-        .await?
-        .ok_or_else(|| crate::error::AppError::Other("inserted package not found".into()))
 }
 
 /// 按 `library_id` 取单条记录。

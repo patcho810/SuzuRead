@@ -7,8 +7,9 @@ use crate::{
         packages::{self, PackageRecord},
         projects, readings,
     },
-    editor::{EditorState, GlossaryEntry},
+    editor::EditorState,
     error::{AppError, Result},
+    fsutil::{read_json, read_optional, write_json},
 };
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
@@ -84,6 +85,7 @@ pub struct ImportedBook {
     pub already_existed: bool,
 }
 
+#[derive(Clone)]
 struct Draft {
     manifest: Manifest,
     chapters: Vec<(String, Chapter)>,
@@ -141,17 +143,26 @@ impl BookStore {
             source_format: row.2,
         })
     }
-    /// Idempotent metadata migration. Old project files stay exactly where they were.
-    pub async fn list(&self) -> Result<Vec<BookRecord>> {
+    /// One-time upgrade of libraries created before the unified book model; runs at startup.
+    /// A book that cannot be upgraded (e.g. a corrupt old package) is skipped, never blocking startup.
+    pub async fn migrate_legacy(&self) -> Result<()> {
         let _guard = self.operation.lock().await;
         sqlx::query("INSERT OR IGNORE INTO books(book_id) SELECT library_id FROM packages")
             .execute(&self.pool)
             .await?;
+        // Old translation projects that never got a book row.
+        let orphans: BTreeSet<String> = sqlx::query_scalar(
+            "SELECT project_id FROM projects WHERE project_id NOT IN \
+             (SELECT project_id FROM books WHERE project_id IS NOT NULL)",
+        )
+        .fetch_all(&self.pool)
+        .await?
+        .into_iter()
+        .collect();
         for project in projects::list(&self.pool).await? {
-            if self.project_book_id(&project.project_id).await?.is_some() {
+            if !orphans.contains(&project.project_id) {
                 continue;
             }
-            self.project_dir(&project.project_id)?;
             let editor: EditorState =
                 read_optional(&self.project_dir(&project.project_id)?.join("editor.json")).await?;
             let mut tx = self.pool.begin().await?;
@@ -176,25 +187,25 @@ impl BookStore {
             crate::db::glossaries::adopt_legacy_terms(&mut tx, &project.project_id).await?;
             tx.commit().await?;
         }
-        let mut records = Vec::new();
-        for p in packages::list(&self.pool).await? {
-            records.push(self.record(&p.library_id).await?);
+        // Old imports kept only the package file; unpack them into editable content once.
+        let packaged: Vec<String> =
+            sqlx::query_scalar("SELECT book_id FROM books WHERE project_id IS NULL")
+                .fetch_all(&self.pool)
+                .await?;
+        for id in packaged {
+            if let Err(error) = self.unpack_legacy(&id).await {
+                eprintln!("skipping legacy book {id}: {error}");
+            }
         }
-        Ok(records)
+        Ok(())
     }
-
-    pub async fn ensure_project(&self, id: &str) -> Result<BookRecord> {
-        let _guard = self.operation.lock().await;
-        sqlx::query("INSERT OR IGNORE INTO books(book_id) SELECT library_id FROM packages WHERE library_id = ?").bind(id).execute(&self.pool).await?;
+    async fn unpack_legacy(&self, id: &str) -> Result<()> {
         let book = self.record(id).await?;
-        if book.project_id.is_some() {
-            return Ok(book);
-        }
         let path = packages::file_path(&self.pool, id)
             .await?
-            .ok_or_else(|| AppError::Other("书籍不存在".into()))?;
-        let bytes = tokio::fs::read(path).await?;
-        let draft = draft_package(bytes)?;
+            .filter(|path| !path.is_empty())
+            .ok_or_else(|| AppError::Other("旧书包文件不存在".into()))?;
+        let draft = draft_package(tokio::fs::read(path).await?)?;
         let options = ImportOptions {
             title: draft.manifest.title.clone(),
             authors: draft.manifest.authors.clone(),
@@ -202,58 +213,61 @@ impl BookStore {
             target_lang: draft.manifest.target_lang.clone(),
             word_mode: book.word_mode,
         };
-        self.materialize(id, draft, options, false).await?;
-        self.record(id).await
+        self.materialize(id, draft, options, false).await
+    }
+    pub async fn list(&self) -> Result<Vec<BookRecord>> {
+        let mut records = Vec::new();
+        for p in packages::list(&self.pool).await? {
+            records.push(self.record(&p.library_id).await?);
+        }
+        Ok(records)
+    }
+    /// A book whose content is available as an editable project.
+    pub async fn open(&self, id: &str) -> Result<BookRecord> {
+        let book = self.record(id).await?;
+        if book.project_id.is_none() {
+            return Err(AppError::Other(
+                "这本书的旧版数据未能升级，请重新导入".into(),
+            ));
+        }
+        Ok(book)
+    }
+    /// Directory holding a book's editable content.
+    async fn content_dir(&self, id: &str) -> Result<PathBuf> {
+        let book = self.open(id).await?;
+        self.project_dir(book.project_id.as_deref().unwrap_or_default())
     }
     pub async fn manifest(&self, id: &str) -> Result<Manifest> {
-        let book = self.ensure_project(id).await?;
-        read_json(
-            &self
-                .project_dir(book.project_id.as_deref().unwrap())?
-                .join("manifest.json"),
-        )
-        .await
+        read_json(&self.content_dir(id).await?.join("manifest.json")).await
     }
     pub async fn chapter(&self, id: &str, file: &str) -> Result<Chapter> {
-        let book = self.ensure_project(id).await?;
-        let dir = self.project_dir(book.project_id.as_deref().unwrap())?;
-        let manifest: Manifest = read_json(&dir.join("manifest.json")).await?;
         sanitize_entry_name(file)?;
+        let dir = self.content_dir(id).await?;
+        let manifest: Manifest = read_json(&dir.join("manifest.json")).await?;
         if !manifest.chapters.iter().any(|c| c.file == file) {
             return Err(AppError::Other("章节不属于本书".into()));
         }
         read_json(&dir.join(file)).await
     }
+    /// Images and the cover are always stored under `assets/` (see `normalize_paths`);
+    /// nothing else in the book directory is reachable through the asset protocol.
     pub async fn asset(&self, id: &str, entry: &str) -> Result<Vec<u8>> {
         sanitize_entry_name(entry)?;
-        let book = self.ensure_project(id).await?;
-        let dir = self.project_dir(book.project_id.as_deref().unwrap())?;
-        let manifest: Manifest = read_json(&dir.join("manifest.json")).await?;
-        let mut allowed = BTreeSet::new();
-        if let Some(cover) = manifest.cover {
-            allowed.insert(cover);
-        }
-        for meta in manifest.chapters {
-            sanitize_entry_name(&meta.file)?;
-            let chapter: Chapter = read_json(&dir.join(meta.file)).await?;
-            for b in chapter.blocks {
-                if let Some(image) = b.image {
-                    allowed.insert(image.src);
-                }
-            }
-        }
-        if !allowed.contains(entry) {
+        if !entry.starts_with("assets/") {
             return Err(AppError::Other("不是本书图片资源".into()));
         }
+        let dir = self.content_dir(id).await?;
         tokio::fs::read(dir.join(entry)).await.map_err(Into::into)
     }
     pub async fn set_word_mode(&self, id: &str, mode: WordMode) -> Result<()> {
-        self.record(id).await?;
-        sqlx::query("UPDATE books SET word_mode = ? WHERE book_id = ?")
+        let updated = sqlx::query("UPDATE books SET word_mode = ? WHERE book_id = ?")
             .bind(mode.as_str())
             .bind(id)
             .execute(&self.pool)
             .await?;
+        if updated.rows_affected() == 0 {
+            return Err(AppError::Other("书籍不存在".into()));
+        }
         Ok(())
     }
     pub async fn prepare(&self, filename: &str, bytes: Vec<u8>) -> Result<ImportPreview> {
@@ -342,7 +356,7 @@ impl BookStore {
         }
         // Keep the preview on every failure. Only consume it after files and DB commit.
         let book_id = uuid::Uuid::new_v4().to_string();
-        self.materialize(&book_id, draft.clone_data(), options, true)
+        self.materialize(&book_id, draft.clone(), options, true)
             .await?;
         pending.remove(id);
         Ok(ImportedBook {
@@ -381,24 +395,18 @@ impl BookStore {
         let result = async {
             tokio::fs::create_dir_all(&dir).await?;
             write_json(&dir.join("manifest.json"), &draft.manifest).await?;
-            for (file, chapter) in &draft.chapters { sanitize_entry_name(file)?; write_json(&dir.join(file), chapter).await?; }
-            for (file, bytes) in &draft.assets { sanitize_entry_name(file)?; let path = dir.join(file); if let Some(parent) = path.parent() { tokio::fs::create_dir_all(parent).await?; } tokio::fs::write(path, bytes).await?; }
-            // Existing package translations are references, never automatically confirmed.
-            let mut editor = EditorState::default();
-            for sentence in draft.chapters.iter().flat_map(|(_, c)| &c.blocks).flat_map(|b| &b.sentences) {
-                if sentence.translation.is_some() {
-                    editor.sentences.insert(sentence.id.clone(), crate::editor::SentenceEditState {
-                        translation_imported: true, ..Default::default()
-                    });
-                }
-            }
-            write_json(&dir.join("editor.json"), &editor).await?;
+            for (file, chapter) in &draft.chapters { write_json(&dir.join(file), chapter).await?; }
+            for (file, bytes) in &draft.assets { let path = dir.join(file); if let Some(parent) = path.parent() { tokio::fs::create_dir_all(parent).await?; } tokio::fs::write(path, bytes).await?; }
+            write_json(&dir.join("editor.json"), &EditorState::default()).await?;
             let mut tx = self.pool.begin().await?;
             if new {
                 sqlx::query("INSERT INTO packages(library_id,file_path,title,authors_json,source_lang,target_lang,checksum,manifest_package_id) VALUES (?, '', ?, ?, ?, ?, ?, ?)")
                     .bind(book_id).bind(&draft.manifest.title).bind(serde_json::to_string(&draft.manifest.authors)?)
                     .bind(&draft.manifest.source_lang).bind(&draft.manifest.target_lang).bind(&draft.checksum).bind(&draft.manifest.manifest_package_id).execute(&mut *tx).await?;
             }
+            // The cover path is a sanitized package entry; the asset protocol re-checks it on read.
+            sqlx::query("UPDATE packages SET cover_blob_path = ? WHERE library_id = ?")
+                .bind(&draft.manifest.cover).bind(book_id).execute(&mut *tx).await?;
             sqlx::query("INSERT INTO projects(project_id,title,authors_json,source_lang,target_lang,dir_path) VALUES (?, ?, ?, ?, ?, ?)")
                 .bind(&project_id).bind(&draft.manifest.title).bind(serde_json::to_string(&draft.manifest.authors)?)
                 .bind(&draft.manifest.source_lang).bind(&draft.manifest.target_lang).bind(dir.to_string_lossy().as_ref()).execute(&mut *tx).await?;
@@ -422,85 +430,6 @@ impl BookStore {
             let _ = tokio::fs::remove_dir_all(&dir).await;
         }
         result
-    }
-    pub async fn glossary(&self, project_id: &str) -> Result<Option<Vec<GlossaryEntry>>> {
-        let Some(book_id) = self.project_book_id(project_id).await? else {
-            return Ok(None);
-        };
-        let data = readings::get(&self.pool, &book_id).await?;
-        Ok(Some(
-            data.terms
-                .into_iter()
-                .map(|t| GlossaryEntry {
-                    id: t.id.to_string(),
-                    term: t.term,
-                    reading: t.reading,
-                    gloss: t.gloss,
-                    note: t.note,
-                })
-                .collect(),
-        ))
-    }
-    pub async fn save_glossary(&self, project_id: &str, entries: &[GlossaryEntry]) -> Result<()> {
-        let Some(id) = self.project_book_id(project_id).await? else {
-            return Ok(());
-        };
-        let _guard = self.operation.lock().await;
-        let language = self.record(&id).await?.package.source_lang;
-        let mut seen = BTreeSet::new();
-        let mut normalized = Vec::new();
-        for entry in entries {
-            let term = entry.term.trim();
-            if term.is_empty()
-                || term.chars().count() > 200
-                || entry.gloss.chars().count() > 2000
-                || entry
-                    .note
-                    .as_ref()
-                    .is_some_and(|n| n.chars().count() > 2000)
-                || !seen.insert(term.to_owned())
-            {
-                return Err(AppError::Other(
-                    "词表有空白、重复或过长词条，请先修正".into(),
-                ));
-            }
-            let reading = entry
-                .reading
-                .as_deref()
-                .filter(|r| !r.trim().is_empty())
-                .map(|r| {
-                    if primary(&language) == "ja" {
-                        readings::normalize_reading(r)
-                    } else if r.chars().count() <= 200 {
-                        Ok(r.trim().to_owned())
-                    } else {
-                        Err(AppError::Other("读音过长".into()))
-                    }
-                })
-                .transpose()?;
-            normalized.push((entry, reading));
-        }
-        let mut tx = self.pool.begin().await?;
-        let old: Vec<(i64, String)> =
-            sqlx::query_as("SELECT id,term FROM book_terms WHERE library_id=?")
-                .bind(&id)
-                .fetch_all(&mut *tx)
-                .await?;
-        for (entry, reading) in normalized {
-            sqlx::query("INSERT INTO book_terms(library_id,term,reading,gloss,note) VALUES (?,?,?,?,?) ON CONFLICT(library_id,term) DO UPDATE SET reading=excluded.reading,gloss=excluded.gloss,note=excluded.note")
-                .bind(&id).bind(entry.term.trim()).bind(reading).bind(&entry.gloss).bind(&entry.note).execute(&mut *tx).await?;
-        }
-        for (term_id, term) in old {
-            if !seen.contains(&term) {
-                sqlx::query("DELETE FROM book_terms WHERE library_id=? AND id=?")
-                    .bind(&id)
-                    .bind(term_id)
-                    .execute(&mut *tx)
-                    .await?;
-            }
-        }
-        tx.commit().await?;
-        Ok(())
     }
     pub async fn delete(&self, id: &str) -> Result<()> {
         let _guard = self.operation.lock().await;
@@ -559,18 +488,6 @@ impl BookStore {
             }
         }
         Ok(())
-    }
-}
-impl Draft {
-    fn clone_data(&self) -> Self {
-        Self {
-            manifest: self.manifest.clone(),
-            chapters: self.chapters.clone(),
-            assets: self.assets.clone(),
-            checksum: self.checksum.clone(),
-            format: self.format.clone(),
-            created: self.created,
-        }
     }
 }
 pub fn primary(lang: &str) -> String {
@@ -715,23 +632,6 @@ fn normalize_paths(draft: &mut Draft) -> Vec<(String, String)> {
     draft.assets = assets;
     aliases
 }
-pub async fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
-    Ok(serde_json::from_slice(&tokio::fs::read(path).await?)?)
-}
-async fn read_optional<T: serde::de::DeserializeOwned + Default>(path: &Path) -> Result<T> {
-    match tokio::fs::read(path).await {
-        Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(T::default()),
-        Err(e) => Err(e.into()),
-    }
-}
-async fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
-    if let Some(parent) = path.parent() {
-        tokio::fs::create_dir_all(parent).await?;
-    }
-    tokio::fs::write(path, serde_json::to_vec_pretty(value)?).await?;
-    Ok(())
-}
 async fn remove_inside(root: &Path, dir: &Path) -> Result<()> {
     if !tokio::fs::try_exists(dir).await? {
         return Ok(());
@@ -744,3 +644,6 @@ async fn remove_inside(root: &Path, dir: &Path) -> Result<()> {
     tokio::fs::remove_dir_all(dir).await?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

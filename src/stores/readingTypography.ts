@@ -22,8 +22,8 @@ export interface ReadingTypography {
   paragraphGap: number;
   /** 正文与左右边界的间距（px）。 */
   pagePadding: number;
-  /** 当前阅读块高亮开关（跟随续读锚点定位的块）。 */
-  highlightCurrentLine: boolean;
+  /** 翻页模式（浏览器分栏）；false = 连续滚动。 */
+  paged: boolean;
 }
 
 /** 出厂默认，对齐既有阅读视觉。 */
@@ -34,11 +34,11 @@ export const DEFAULT_TYPOGRAPHY: ReadingTypography = {
   lineHeight: 1.75,
   paragraphGap: 22,
   pagePadding: 24,
-  highlightCurrentLine: false,
+  paged: false,
 };
 
 /** 可通过滑块调节的数值字段。 */
-export type NumericTypographyKey = Exclude<keyof ReadingTypography, "highlightCurrentLine">;
+export type NumericTypographyKey = Exclude<keyof ReadingTypography, "paged">;
 
 /** UI 与持久化数据校验共用的范围，避免两套约束漂移。 */
 export const TYPOGRAPHY_RANGES: Record<
@@ -79,10 +79,7 @@ function load(): ReadingTypography {
       lineHeight: clamp("lineHeight", parsed.lineHeight ?? DEFAULT_TYPOGRAPHY.lineHeight),
       paragraphGap: clamp("paragraphGap", parsed.paragraphGap ?? DEFAULT_TYPOGRAPHY.paragraphGap),
       pagePadding: clamp("pagePadding", parsed.pagePadding ?? DEFAULT_TYPOGRAPHY.pagePadding),
-      highlightCurrentLine:
-        typeof parsed.highlightCurrentLine === "boolean"
-          ? parsed.highlightCurrentLine
-          : DEFAULT_TYPOGRAPHY.highlightCurrentLine,
+      paged: parsed.paged === true,
     };
   } catch {
     return { ...DEFAULT_TYPOGRAPHY };
@@ -105,10 +102,12 @@ export const useReadingTypographyStore = defineStore("readerTypography", () => {
     { deep: true },
   );
 
-  /** 统一生成正文 CSS 变量，使排版调整同时作用于阅读和翻译界面。 */
+  /** 正文 CSS 变量：阅读页与翻译页的「预览」共用；翻译编辑区的字号另见 editorPrefs。 */
   const cssVars = computed(() => ({
     "--reader-font-size": `${prefs.fontSize}px`,
     "--reader-indent": `${prefs.indent}em`,
+    // The same indent in pixels, so a smaller-type translation lines up under its source.
+    "--reader-indent-px": `${prefs.indent * prefs.fontSize}px`,
     "--reader-letter-spacing": `${prefs.letterSpacing}em`,
     "--reader-line-height": String(prefs.lineHeight),
     "--reader-para-gap": `${prefs.paragraphGap}px`,

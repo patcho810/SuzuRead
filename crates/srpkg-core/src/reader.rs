@@ -254,3 +254,90 @@ fn read_entry_capped(
 
     Ok(Some(buf))
 }
+
+#[cfg(test)]
+mod budget_tests {
+    use super::*;
+    use crate::{
+        ingest::{self, txt, Metadata},
+        PackageBuilder,
+    };
+
+    fn package() -> (Vec<u8>, u64) {
+        let metadata = Metadata {
+            title: "Test".into(),
+            authors: vec![],
+            source_lang: "ja".into(),
+            target_lang: "zh".into(),
+            package_id: "test".into(),
+        };
+        let converted = ingest::assemble(
+            &metadata,
+            txt::parse("text", &txt::TxtOptions::default()).unwrap(),
+        );
+        let size = serde_json::to_vec_pretty(&converted.manifest)
+            .unwrap()
+            .len() as u64;
+        let mut builder = PackageBuilder::new(&converted.manifest).unwrap();
+        builder.add_asset("assets/one.txt", &[1; 16]).unwrap();
+        builder.add_asset("assets/two.txt", &[2; 16]).unwrap();
+        (builder.finish().unwrap(), size)
+    }
+    #[test]
+    fn cumulative_limit_counts_manifest_and_unique_entries() {
+        let (bytes, size) = package();
+        let mut reader = SafeZipReader::open_with_limits(
+            bytes,
+            Limits {
+                max_total_uncompressed: size + 24,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        reader.read_entry("assets/one.txt").unwrap();
+        reader.read_entry("assets/one.txt").unwrap();
+        assert!(matches!(
+            reader.read_entry("assets/two.txt"),
+            Err(Error::TotalTooLarge(_))
+        ));
+        assert_eq!(reader.total_read, size + 16);
+    }
+    #[test]
+    fn file_limit_and_manifest_total_limit_remain_distinct() {
+        let (bytes, size) = package();
+        let mut reader = SafeZipReader::open_with_limits(
+            bytes.clone(),
+            Limits {
+                max_file_uncompressed: 8,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(matches!(
+            reader.read_entry("assets/one.txt"),
+            Err(Error::EntryTooLarge { .. })
+        ));
+        assert!(matches!(
+            SafeZipReader::open_with_limits(
+                bytes,
+                Limits {
+                    max_total_uncompressed: size - 1,
+                    ..Default::default()
+                }
+            ),
+            Err(Error::TotalTooLarge(_))
+        ));
+    }
+    #[test]
+    fn duplicate_archive_paths_are_rejected() {
+        let (mut bytes, _) = package();
+        let from = b"assets/two.txt";
+        let to = b"assets/one.txt";
+        for index in 0..=bytes.len() - from.len() {
+            if &bytes[index..index + from.len()] == from {
+                bytes[index..index + from.len()].copy_from_slice(to);
+            }
+        }
+        assert!(SafeZipReader::open(bytes).is_err());
+    }
+}

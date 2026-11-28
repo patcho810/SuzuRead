@@ -14,12 +14,11 @@ struct BackupState {
     progress: Option<progress::ReadingProgress>,
     glossaries: Vec<glossaries::GlossaryCollection>,
     word_mode: WordMode,
-    workflows: Vec<(String, serde_json::Value)>,
 }
 
 impl BookStore {
     pub async fn backup(&self, book_id: &str) -> Result<Vec<u8>> {
-        let book = self.ensure_project(book_id).await?;
+        let book = self.open(book_id).await?;
         let _guard = self.operation.lock().await;
         let project_id = book.project_id.as_deref().unwrap();
         let dir = self.project_dir(project_id)?;
@@ -56,15 +55,6 @@ impl BookStore {
         } else {
             EditorState::default()
         };
-        let rows: Vec<(String, String)> =
-            sqlx::query_as("SELECT chapter_file,payload FROM ai_workflows WHERE project_id=?")
-                .bind(project_id)
-                .fetch_all(&self.pool)
-                .await?;
-        let workflows = rows
-            .into_iter()
-            .map(|(file, json)| Ok((file, serde_json::from_str(&json)?)))
-            .collect::<Result<Vec<_>>>()?;
         let private = BackupState {
             version: 1,
             editor,
@@ -76,7 +66,6 @@ impl BookStore {
                 .iter()
                 .filter_map(|id| collections.remove(id))
                 .collect(),
-            workflows,
         };
         builder.add_asset(PRIVATE_FILE, &serde_json::to_vec(&private)?)?;
         let bytes = builder.finish()?;
@@ -113,16 +102,6 @@ impl BookStore {
                 || position.text_offset > i64::from(u32::MAX)
             {
                 return Err(AppError::Other("备份中的阅读位置无效".into()));
-            }
-        }
-        let mut workflow_files = BTreeSet::new();
-        for (file, payload) in &private.workflows {
-            sanitize_entry_name(file)?;
-            if !workflow_files.insert(file)
-                || !payload.is_object()
-                || serde_json::to_vec(payload)?.len() > 8 * 1024 * 1024
-            {
-                return Err(AppError::Other("备份中的 AI 任务记录无效".into()));
             }
         }
         for collection in &private.glossaries {
@@ -184,11 +163,6 @@ impl BookStore {
                 .get(position.chapter_file.as_str())
                 .ok_or_else(|| AppError::Other("备份中的编辑位置无效".into()))?
                 .to_string();
-        }
-        for issue in &mut private.editor.last_validation {
-            if let Some(file) = aliases.get(issue.chapter_file.as_str()) {
-                issue.chapter_file = (*file).into();
-            }
         }
         // Validate reading corrections against the restored source before inserting them.
         let mut restored_chapters = Vec::new();
@@ -261,18 +235,6 @@ impl BookStore {
                 .bind(position.text_offset)
                 .bind(position.note_id)
                 .bind(position.text_kind)
-                .execute(&mut *tx)
-                .await?;
-            }
-        }
-        for (file, payload) in private.workflows {
-            if let Some(mapped) = aliases.get(file.as_str()) {
-                sqlx::query(
-                    "INSERT INTO ai_workflows(project_id,chapter_file,payload) VALUES (?,?,?)",
-                )
-                .bind(project)
-                .bind(mapped)
-                .bind(serde_json::to_string(&payload)?)
                 .execute(&mut *tx)
                 .await?;
             }

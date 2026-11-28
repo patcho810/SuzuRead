@@ -13,16 +13,13 @@ pub async fn list_books(state: State<'_, AppState>) -> Result<Vec<BookRecord>> {
 }
 #[tauri::command]
 pub async fn get_book(state: State<'_, AppState>, book_id: String) -> Result<BookRecord> {
-    state.books.ensure_project(&book_id).await
+    state.books.open(&book_id).await
 }
 #[tauri::command]
 pub async fn book_for_project(
     state: State<'_, AppState>,
     project_id: String,
 ) -> Result<BookRecord> {
-    if state.books.project_book_id(&project_id).await?.is_none() {
-        state.books.list().await?;
-    }
     let id = state
         .books
         .project_book_id(&project_id)

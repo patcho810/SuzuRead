@@ -17,6 +17,8 @@ export interface ThemeColors {
   accentHover: string;
   accentPressed: string;
   accentSoft: string;
+  /** Text and icons placed on an accent-filled surface. */
+  onAccent: string;
   danger: string;
   success: string;
 }

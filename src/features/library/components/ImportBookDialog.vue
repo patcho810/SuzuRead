@@ -155,7 +155,8 @@ async function submit() {
   grid-template-columns: 1fr 1fr;
   gap: 16px;
 }
-label {
+/* Scoped to the field grid: a bare `label` rule also hits the radios' own <label> roots. */
+.import-fields label {
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -168,6 +169,8 @@ fieldset {
 }
 legend {
   margin-bottom: 8px;
+  padding: 0;
+  font-size: 13px;
 }
 .import-notice {
   margin: 0;

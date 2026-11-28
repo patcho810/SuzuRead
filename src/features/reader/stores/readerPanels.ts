@@ -8,7 +8,8 @@ export interface ReaderPanelPreferences {
 }
 
 export const DEFAULT_READER_PANELS: ReaderPanelPreferences = {
-  aiOpen: true,
+  // Reading comes first: the panel opens from the top bar, or by itself when a question is asked.
+  aiOpen: false,
   aiWidth: READER_PANEL_DEFAULT_WIDTH,
 };
 
@@ -20,7 +21,7 @@ function load(): ReaderPanelPreferences {
     if (!raw) return { ...DEFAULT_READER_PANELS };
     const parsed = JSON.parse(raw) as Partial<ReaderPanelPreferences>;
     return {
-      aiOpen: typeof parsed.aiOpen === "boolean" ? parsed.aiOpen : true,
+      aiOpen: typeof parsed.aiOpen === "boolean" ? parsed.aiOpen : DEFAULT_READER_PANELS.aiOpen,
       aiWidth: clampReaderPanelWidth(parsed.aiWidth),
     };
   } catch {

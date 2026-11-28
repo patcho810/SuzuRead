@@ -39,6 +39,7 @@ export interface HistoryRecord extends HistorySource {
 export interface HistoryFilter {
   query?: string;
   kind?: HistoryKind;
+  origin?: "ai" | "dictionary";
   beforeId?: number;
 }
 

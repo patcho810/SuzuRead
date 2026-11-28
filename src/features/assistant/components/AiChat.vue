@@ -279,7 +279,7 @@ onMounted(scrollToBottom);
 }
 
 .panel-title__sub {
-  color: var(--r-text-faint);
+  color: var(--r-text-dim);
   font-size: 11px;
 }
 
@@ -343,15 +343,16 @@ onMounted(scrollToBottom);
   align-items: center;
   gap: 8px;
   padding: 24px 12px;
-  color: var(--r-text-faint);
+  color: var(--r-text-dim);
   text-align: center;
 }
 
 .chat-empty p {
-  max-width: 26ch;
+  max-width: 24em;
   margin: 0;
   font-size: 12px;
   line-height: 1.7;
+  text-wrap: balance;
 }
 
 .bubble {
@@ -515,7 +516,7 @@ onMounted(scrollToBottom);
   border: 0;
   border-radius: var(--radius-sm);
   padding: 5px 11px;
-  color: #ffffff;
+  color: var(--on-accent);
   background: var(--r-accent);
   font-size: 12px;
   font-weight: 600;
@@ -551,6 +552,10 @@ onMounted(scrollToBottom);
   transition: border-color var(--transition-base);
 }
 
+.ask-box input::placeholder {
+  color: var(--r-text-faint);
+}
+
 .ask-box input:focus {
   border-color: var(--r-accent);
   outline: none;
@@ -567,7 +572,7 @@ onMounted(scrollToBottom);
   border: 0;
   border-radius: var(--radius-sm);
   background: var(--r-accent);
-  color: #ffffff;
+  color: var(--on-accent);
   cursor: pointer;
   transition: all var(--transition-base);
 }
@@ -577,8 +582,10 @@ onMounted(scrollToBottom);
   background: var(--r-bubble-user-bg);
 }
 
+/* A flat neutral reads as "nothing to send yet" better than a washed-out accent. */
 .ask-box button:disabled {
-  opacity: 0.4;
+  color: var(--r-text-faint);
+  background: var(--r-bubble-user-bg);
   cursor: not-allowed;
 }
 

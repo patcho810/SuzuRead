@@ -138,3 +138,79 @@ pub fn parse(text: &str, options: &TxtOptions) -> Result<Vec<RawChapter>> {
     finish_chapter(&title, &mut paragraphs, &mut chapters);
     Ok(chapters)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn body_does_not_guess_headings_or_drop_separators() {
+        let chapters = parse(
+            "第一章\n　本文。  \n＝＝＝\n【補足】\n\n次の段落",
+            &TxtOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(chapters.len(), 1);
+        assert_eq!(chapters[0].title, "正文");
+        assert_eq!(chapters[0].paragraphs.len(), 2);
+        let paragraph = &chapters[0].paragraphs[0];
+        assert_eq!(paragraph.block_type, BlockType::Paragraph);
+        assert_eq!(
+            paragraph
+                .lines
+                .iter()
+                .map(|line| line.text.as_str())
+                .collect::<Vec<_>>(),
+            vec!["第一章", "　本文。  ", "＝＝＝", "【補足】"]
+        );
+        assert!(paragraph.lines.iter().all(|line| !line.indent));
+    }
+    #[test]
+    fn chapter_detection_is_explicit_and_supports_preface() {
+        let options = TxtOptions {
+            chapter_pattern: Some(DEFAULT_CHAPTER_PATTERN.into()),
+            ..TxtOptions::default()
+        };
+        let chapters = parse("前言内容\n\n第一章\n本文\nChapter 2\nHello", &options).unwrap();
+        assert_eq!(
+            chapters
+                .iter()
+                .map(|c| c.title.as_str())
+                .collect::<Vec<_>>(),
+            vec!["前言", "第一章", "Chapter 2"]
+        );
+    }
+    #[test]
+    fn bom_and_newlines_are_normalized() {
+        let chapters = parse("\u{feff}one\r\ntwo\rthree\n\nfour", &TxtOptions::default()).unwrap();
+        assert_eq!(
+            chapters[0].paragraphs[0]
+                .lines
+                .iter()
+                .map(|line| line.text.as_str())
+                .collect::<Vec<_>>(),
+            vec!["one", "two", "three"]
+        );
+        assert_eq!(chapters[0].paragraphs.len(), 2);
+    }
+    #[test]
+    fn extra_blank_lines_are_retained_as_spacing() {
+        let chapters = parse("\n\nfirst\n\nsecond\n\n\n\nthird", &TxtOptions::default()).unwrap();
+        assert_eq!(
+            chapters[0]
+                .paragraphs
+                .iter()
+                .map(|p| p.gap_before)
+                .collect::<Vec<_>>(),
+            vec![2, 0, 2]
+        );
+    }
+    #[test]
+    fn empty_input_and_invalid_patterns() {
+        assert!(parse("   \n\n", &TxtOptions::default()).unwrap().is_empty());
+        let options = TxtOptions {
+            chapter_pattern: Some("(".into()),
+            ..TxtOptions::default()
+        };
+        assert!(parse("body", &options).is_err());
+    }
+}

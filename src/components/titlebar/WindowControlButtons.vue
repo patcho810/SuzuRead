@@ -59,11 +59,11 @@ defineEmits<{ (event: "minimize" | "toggle-maximize" | "close"): void }>();
 }
 
 .window-controls .window-close:hover {
-  color: #ffffff;
-  background: #ef4444;
+  color: var(--on-accent);
+  background: var(--danger);
 }
 
 .window-controls .window-close:active {
-  background: #dc2626;
+  background: color-mix(in srgb, var(--danger) 82%, black);
 }
 </style>

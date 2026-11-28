@@ -1,23 +1,18 @@
-export type PrimaryRouteName = "library" | "dictionary" | "history" | "settings" | "about";
+export type PrimaryRouteName = "library" | "history" | "settings" | "about";
+
+const PRIMARY: readonly string[] = ["library", "history", "settings", "about"];
 
 export function resolveActiveNav(
   routeName: string | symbol | null | undefined,
 ): PrimaryRouteName | "" {
-  if (routeName === "reader") return "library";
-  if (routeName === "translate" || routeName === "projects") return "library";
-  if (
-    routeName === "library" ||
-    routeName === "dictionary" ||
-    routeName === "history" ||
-    routeName === "settings" ||
-    routeName === "about"
-  )
-    return routeName;
-  return "";
+  if (routeName === "reader" || routeName === "translate") return "library";
+  return typeof routeName === "string" && PRIMARY.includes(routeName)
+    ? (routeName as PrimaryRouteName)
+    : "";
 }
 
 export const TOPBAR_MENU_COMMANDS = {
   file: ["import-books"],
-  view: ["library", "dictionary", "history", "settings", "toggle-theme"],
+  view: ["library", "history", "settings", "toggle-theme"],
   help: ["resources", "about"],
 } as const;

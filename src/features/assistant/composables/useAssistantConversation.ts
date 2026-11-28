@@ -13,8 +13,6 @@ import {
   type SentenceRef,
 } from "../../../api/ai";
 import type { Block, Sentence, Token } from "../../../types/srpkg";
-import type { HistorySource, NewHistory } from "../../../api/history";
-import { archiveResult, describeHistoryAsk, type QueryArchive } from "../../history/queryArchive";
 import {
   buildHistory,
   describeAsk,
@@ -51,7 +49,6 @@ export interface AssistantConversationOptions {
   /** 面板里的「当前句」；自由提问会附带它。 */
   focus: () => SentenceRef | null;
   api?: AssistantApi;
-  archive?: QueryArchive;
 }
 
 const defaultApi: AssistantApi = {
@@ -70,7 +67,6 @@ interface ActiveRequest {
   reply: AssistantMessage;
   finished: boolean;
   graceTimer: ReturnType<typeof setTimeout> | null;
-  historyInput: Omit<NewHistory, "translation"> | null;
 }
 
 export function useAssistantConversation(options: AssistantConversationOptions) {
@@ -83,8 +79,8 @@ export function useAssistantConversation(options: AssistantConversationOptions) 
   let nextMessageId = 1;
   let nextQueryId = 1;
   let settingsCheck: Promise<AiAvailability> | null = null;
-  // 重试可能发生在切章之后，必须沿用原提问的上下文与归档位置。
-  const origins = new Map<number, { context: ChatContext; source: HistorySource | null }>();
+  // 重试可能发生在切章之后，必须沿用原提问的上下文。
+  const origins = new Map<number, ChatContext>();
 
   const busy = computed(() =>
     messages.value.some(
@@ -168,20 +164,15 @@ export function useAssistantConversation(options: AssistantConversationOptions) 
     origins.clear();
   }
 
-  function send(ask: ChatAsk, origin?: { context: ChatContext; source: HistorySource | null }) {
-    const context = origin?.context ?? options.context();
+  function send(ask: ChatAsk, originContext?: ChatContext) {
+    const context = originContext ?? options.context();
     if (!context || availability.value === "unconfigured") return;
     if (active) stop();
 
     const history = buildHistory(messages.value);
     const { text, quote } = describeAsk(ask, context.mode);
     const question: UserMessage = { id: nextMessageId++, role: "user", text, quote, ask };
-    const source = origin
-      ? origin.source
-      : options.archive
-        ? { ...options.archive.source() }
-        : null;
-    origins.set(question.id, { context, source });
+    origins.set(question.id, context);
     messages.value.push(question);
     messages.value.push({
       id: nextMessageId++,
@@ -198,17 +189,7 @@ export function useAssistantConversation(options: AssistantConversationOptions) 
       reply,
       finished: false,
       graceTimer: null,
-      historyInput: null,
     };
-    if (source) {
-      request.historyInput = {
-        requestId: request.requestId,
-        origin: "ai",
-        lang: context.sourceLang,
-        source,
-        ...describeHistoryAsk(ask),
-      };
-    }
     active = request;
     const query = recordQuery(ask);
     void run(request, { requestId: request.requestId, context, history, ask }, query);
@@ -250,9 +231,6 @@ export function useAssistantConversation(options: AssistantConversationOptions) 
         reply.finishReason = chunk.finishReason;
         finish(request, "done");
         if (query) query.meaning = summarizeAnswer(reply.text) || query.meaning;
-        if (options.archive && request.historyInput && reply.text.trim()) {
-          archiveResult(options.archive, { ...request.historyInput, translation: reply.text });
-        }
         break;
       case "cancelled":
         finish(request, "cancelled");

@@ -49,4 +49,4 @@ export const ABOUT_SOURCES: AboutSource[] = [
 ];
 
 export const ABOUT_LICENSE_NOTE =
-  "本应用内置字体基于 SIL Open Font License 1.1 授权（Plus Jakarta Sans、Source Serif 4、Inter）。词典与分词数据版权归各自开源项目与贡献者所有。";
+  "本应用内置字体基于 SIL Open Font License 1.1 授权（Plus Jakarta Sans、Source Serif 4）。词典与分词数据版权归各自开源项目与贡献者所有。";

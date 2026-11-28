@@ -32,6 +32,6 @@ pub async fn export_book_text(
         .into_path()
         .map_err(|error| AppError::Other(error.to_string()))?;
     let text = state.books.text_export(&book_id, format, bilingual).await?;
-    super::project::atomic_write(&path, text.as_bytes()).await?;
+    crate::fsutil::atomic_write(&path, text.as_bytes()).await?;
     Ok(true)
 }

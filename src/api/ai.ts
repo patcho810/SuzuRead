@@ -105,6 +105,43 @@ export function streamAiChat(
   return invoke<void>("stream_ai_chat", { request, onEvent });
 }
 
+// 一次性任务，与 src-tauri/src/ai/tasks.rs 对齐。模型按「[编号] 内容」逐行作答。
+
+/** 逐句翻译一批还没有译文的句子。 */
+export interface DraftTaskRequest {
+  kind: "draft";
+  requestId: string;
+  sourceLang: string;
+  targetLang: string;
+  title: string | null;
+  /** 译者对本书的翻译要求。 */
+  brief: string;
+  /** 紧接在本批之前的几句，只用于把握语境。 */
+  context: { source: string; translation: string | null }[];
+  sentences: string[];
+  glossary: GlossaryHint[];
+}
+
+/** 判断一批短行是标题（heading）、杂质（noise）还是正文（body）。 */
+export interface StructureTaskRequest {
+  kind: "structure";
+  requestId: string;
+  sourceLang: string;
+  title: string | null;
+  lines: { text: string; before: string | null; after: string | null }[];
+}
+
+export type AiTaskRequest = DraftTaskRequest | StructureTaskRequest;
+
+/** 发起一次性任务；事件协议与取消方式同 streamAiChat。 */
+export function streamAiTask(
+  request: AiTaskRequest,
+  onChunk: (chunk: ChatChunk) => void,
+): Promise<void> {
+  const onEvent = new Channel<ChatChunk>(onChunk);
+  return invoke<void>("stream_ai_task", { request, onEvent });
+}
+
 /** 请求取消；返回该请求在后端是否仍在进行。 */
 export function cancelAiChat(requestId: string): Promise<boolean> {
   return invoke<boolean>("cancel_ai_chat", { requestId });

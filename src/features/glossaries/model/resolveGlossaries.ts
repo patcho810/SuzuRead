@@ -1,5 +1,4 @@
-import type { GlossaryWorkspace } from "../../../api/glossaries";
-import type { GlossaryEntry } from "../../../types/editor";
+import type { GlossaryEntry, GlossaryWorkspace } from "../../../api/glossaries";
 
 export interface ResolvedTerm {
   entry: GlossaryEntry;

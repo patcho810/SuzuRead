@@ -29,7 +29,7 @@ pub async fn backup_book(
         .into_path()
         .map_err(|error| AppError::Other(error.to_string()))?;
     let bytes = state.books.backup(&book_id).await?;
-    super::project::atomic_write(&path, &bytes).await?;
+    crate::fsutil::atomic_write(&path, &bytes).await?;
     Ok(true)
 }
 

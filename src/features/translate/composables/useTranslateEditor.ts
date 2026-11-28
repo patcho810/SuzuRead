@@ -1,9 +1,9 @@
-import { computed, toRaw, type Ref } from "vue";
+import { toRaw, type Ref } from "vue";
 import type { Chapter, Translation } from "../../../types/srpkg";
-import type { EditorState, GlossaryEntry } from "../../../types/editor";
+import type { EditorState } from "../../../types/editor";
 import * as edits from "../model/chapterEdits";
 import { applyContentEdit, type ContentEdit } from "../model/contentEdits";
-import { applyProposal, type ProposalEdit } from "../../workflows/model/proposals";
+import { applyLineActions, type LineAction } from "../model/lineEdits";
 import { useEditHistory, type EditSnapshot } from "../services/editHistory";
 
 const UNDO_LIMIT = 100;
@@ -15,10 +15,7 @@ interface TranslateEditorOptions {
   markDirty: () => void;
 }
 
-/**
- * 负责内存中的内容编辑、术语表和撤销/重做。
- * 所有实际变更仍委托给 chapterEdits 纯函数，保存和工程生命周期由其他 composable 处理。
- */
+/** In-memory content edits with undo/redo. All changes go through the pure edit model. */
 export function useTranslateEditor({
   chapter,
   editor,
@@ -29,27 +26,21 @@ export function useTranslateEditor({
 
   function snapshot(): EditSnapshot | null {
     if (!chapter.value || !currentChapterFile.value) return null;
-    return {
-      chapterFile: currentChapterFile.value,
-      chapter: chapter.value,
-      editor: editor.value,
-    };
+    return { chapterFile: currentChapterFile.value, chapter: chapter.value, editor: editor.value };
   }
 
-  function apply(fn: (current: Chapter, currentEditor: EditorState) => edits.EditResult) {
+  /**
+   * One undo step. Throws (without changing anything) if the edit is rejected.
+   * With `record` false the change joins the previous undo step.
+   */
+  function apply(fn: (current: Chapter, state: EditorState) => edits.EditResult, record = true) {
     if (!chapter.value) return;
-    const before = snapshot();
+    const before = record ? snapshot() : null;
     const result = fn(chapter.value, editor.value);
     if (before) history.record(before);
     chapter.value = result.chapter;
     editor.value = result.editor;
     markDirty();
-  }
-
-  function editSentenceText(blockId: string, sentenceId: string, newText: string) {
-    apply((current, currentEditor) =>
-      edits.editSentenceText(current, currentEditor, blockId, sentenceId, newText),
-    );
   }
 
   function injectTranslation(
@@ -58,174 +49,71 @@ export function useTranslateEditor({
     text: string,
     translator: Translation["translator"] = "human",
   ) {
-    apply((current, currentEditor) =>
-      edits.injectTranslation(current, currentEditor, blockId, sentenceId, text, translator),
+    apply((current, state) =>
+      edits.injectTranslation(current, state, blockId, sentenceId, text, translator),
     );
   }
 
-  function splitSentence(blockId: string, sentenceId: string, offsetUtf16: number) {
-    apply((current, currentEditor) =>
-      edits.splitSentence(current, currentEditor, blockId, sentenceId, offsetUtf16),
-    );
-  }
-
-  function mergeSentences(blockId: string, firstId: string, secondId: string) {
-    apply((current, currentEditor) =>
-      edits.mergeSentences(current, currentEditor, blockId, firstId, secondId),
-    );
-  }
-
-  function insertSentence(blockId: string, afterSentenceId: string | null) {
-    apply((current, currentEditor) =>
-      edits.insertSentence(current, currentEditor, blockId, afterSentenceId),
-    );
-  }
-
-  function deleteSentence(blockId: string, sentenceId: string) {
-    apply((current, currentEditor) =>
-      edits.deleteSentence(current, currentEditor, blockId, sentenceId),
-    );
-  }
-
-  function splitBlock(blockId: string, atSentenceId: string) {
-    apply((current, currentEditor) =>
-      edits.splitBlock(current, currentEditor, blockId, atSentenceId),
-    );
-  }
-
-  function mergeBlocks(firstBlockId: string, secondBlockId: string) {
-    apply((current, currentEditor) =>
-      edits.mergeBlocks(current, currentEditor, firstBlockId, secondBlockId),
-    );
-  }
-
-  function insertBlock(
-    afterBlockId: string | null,
-    blockType: "paragraph" | "heading" | "note" = "paragraph",
+  /**
+   * Fill several sentences at once (an AI draft). `continues` joins this batch to the
+   * undo step of the previous one, so a whole draft run is undone in one go.
+   */
+  function injectTranslations(
+    items: Array<{ blockId: string; sentenceId: string; text: string }>,
+    translator: Translation["translator"],
+    continues = false,
   ) {
-    apply((current, currentEditor) =>
-      edits.insertBlock(current, currentEditor, afterBlockId, blockType),
+    if (!items.length) return;
+    apply(
+      (current, state) =>
+        items.reduce(
+          (result, item) =>
+            edits.injectTranslation(
+              result.chapter,
+              result.editor,
+              item.blockId,
+              item.sentenceId,
+              item.text,
+              translator,
+            ),
+          { chapter: current, editor: state },
+        ),
+      !continues,
     );
-  }
-
-  function deleteBlock(blockId: string) {
-    apply((current, currentEditor) => edits.deleteBlock(current, currentEditor, blockId));
-  }
-
-  function setBlockType(blockId: string, blockType: "paragraph" | "heading" | "note") {
-    apply((current, currentEditor) =>
-      edits.setBlockType(current, currentEditor, blockId, blockType),
-    );
-  }
-
-  function setBlockReviewNeeded(blockId: string, reviewNeeded: boolean) {
-    apply((current, currentEditor) =>
-      edits.setBlockReviewNeeded(current, currentEditor, blockId, reviewNeeded),
-    );
-  }
-
-  function setSentenceReviewNeeded(blockId: string, sentenceId: string, reviewNeeded: boolean) {
-    apply((current, currentEditor) =>
-      edits.setSentenceReviewNeeded(current, currentEditor, blockId, sentenceId, reviewNeeded),
-    );
-  }
-
-  function undo() {
-    const previous = history.undo(snapshot(), currentChapterFile.value);
-    if (!previous) return;
-    restore(previous);
-  }
-
-  function confirmTranslation(blockId: string, sentenceId: string) {
-    apply((current, currentEditor) =>
-      edits.confirmTranslation(current, currentEditor, blockId, sentenceId),
-    );
-  }
-
-  function redo() {
-    const next = history.redo(snapshot(), currentChapterFile.value);
-    if (!next) return;
-    restore(next);
   }
 
   function restore(saved: EditSnapshot) {
     chapter.value = toRaw(saved.chapter);
-    const currentEditor = toRaw(editor.value);
-    // Navigation, validation and legacy glossary maintenance are not content edits.
+    // Where the user is working and the book's brief are not content: undo must not touch them.
+    // Read them from the raw state: a reactive proxy inside the new state cannot be cloned,
+    // which would break every later edit and save.
+    const current = toRaw(editor.value);
     editor.value = {
       ...toRaw(saved.editor),
-      currentPosition: currentEditor.currentPosition,
-      lastValidation: currentEditor.lastValidation,
-      glossary: currentEditor.glossary,
+      currentPosition: current.currentPosition,
+      translationBrief: current.translationBrief,
     };
     markDirty();
-  }
-
-  function addGlossaryEntry(entry?: Partial<Omit<GlossaryEntry, "id">>): string {
-    const id = `g-${crypto.randomUUID()}`;
-    const added = {
-      id,
-      term: entry?.term ?? "",
-      reading: entry?.reading ?? null,
-      gloss: entry?.gloss ?? "",
-      note: entry?.note ?? null,
-    };
-    const current = toRaw(editor.value);
-    editor.value = { ...current, glossary: [...current.glossary, added] };
-    markDirty();
-    return id;
-  }
-
-  function updateGlossaryEntry(id: string, patch: Partial<Omit<GlossaryEntry, "id">>) {
-    const index = editor.value.glossary.findIndex((entry) => entry.id === id);
-    if (index === -1) return;
-    const current = toRaw(editor.value);
-    editor.value = {
-      ...current,
-      glossary: current.glossary.map((entry) => (entry.id === id ? { ...entry, ...patch } : entry)),
-    };
-    markDirty();
-  }
-
-  function removeGlossaryEntry(id: string) {
-    const index = editor.value.glossary.findIndex((entry) => entry.id === id);
-    if (index === -1) return;
-    const current = toRaw(editor.value);
-    editor.value = { ...current, glossary: current.glossary.filter((entry) => entry.id !== id) };
-    markDirty();
-  }
-
-  function resetHistory() {
-    history.reset();
   }
 
   return {
-    acceptProposal: (blockId: string, expectedBlock: string, proposals: ProposalEdit[]) =>
-      apply((current, state) => applyProposal(current, state, blockId, expectedBlock, proposals)),
-    editContent: (edit: ContentEdit) =>
-      apply((current, state) => applyContentEdit(current, state, edit)),
     canUndo: history.canUndo,
     canRedo: history.canRedo,
-    glossary: computed(() => editor.value.glossary),
-    editSentenceText,
+    editContent: (edit: ContentEdit) =>
+      apply((current, state) => applyContentEdit(current, state, edit)),
+    /** Delete, rewrite or promote any number of source lines as one undo step. */
+    editLines: (actions: ReadonlyMap<string, LineAction>) =>
+      apply((current, state) => applyLineActions(current, state, actions)),
     injectTranslation,
-    splitSentence,
-    mergeSentences,
-    insertSentence,
-    deleteSentence,
-    splitBlock,
-    mergeBlocks,
-    insertBlock,
-    deleteBlock,
-    setBlockType,
-    setBlockReviewNeeded,
-    setSentenceReviewNeeded,
-    confirmTranslation,
-    undo,
-    redo,
-    addGlossaryEntry,
-    updateGlossaryEntry,
-    removeGlossaryEntry,
-    resetHistory,
+    injectTranslations,
+    undo() {
+      const previous = history.undo(snapshot(), currentChapterFile.value);
+      if (previous) restore(previous);
+    },
+    redo() {
+      const next = history.redo(snapshot(), currentChapterFile.value);
+      if (next) restore(next);
+    },
+    resetHistory: () => history.reset(),
   };
 }

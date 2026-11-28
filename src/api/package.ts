@@ -16,26 +16,6 @@ export interface PackageRecord {
   last_opened_at: string | null; // 上次打开时间
 }
 
-/** 导入结果 —— 与 commands::package::ImportResult 对齐（serde camelCase）。 */
-export interface ImportResult {
-  record: PackageRecord;
-  /** true 表示 checksum 命中已有包，未重复入库。 */
-  alreadyExisted: boolean;
-}
-
-/**
- * 弹文件选择器导入一个 `.srpkg`。选择器在 Rust 侧拉起，前端不传路径。
- * 用户取消返回 null。
- */
-export function importPackage(): Promise<ImportResult | null> {
-  return invoke<ImportResult | null>("import_package");
-}
-
-/** 列出书架全部包（最近打开在前）。 */
-export function listPackages(): Promise<PackageRecord[]> {
-  return invoke<PackageRecord[]>("list_packages");
-}
-
 /** 打开一个包：更新最近打开时间并返回其 manifest（含章节目录）。 */
 export function openPackage(libraryId: string): Promise<Manifest> {
   return invoke<Manifest>("open_package", { libraryId });

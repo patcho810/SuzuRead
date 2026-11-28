@@ -225,3 +225,6 @@ impl DictionaryManager {
         result
     }
 }
+
+#[cfg(test)]
+mod tests;

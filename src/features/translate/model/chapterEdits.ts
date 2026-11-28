@@ -8,7 +8,7 @@
 // - id 唯一：allocId 扫描当前章所有 block/sentence id + editor.deletedIds 取未占用序号，
 //   已删 id 记入 deletedIds 永不复用（防笔记/进度锚点错位）。block id 是跨语言对齐键尤其不能复用。
 // - token 偏移是句内 UTF-16 下标：改 text / split / merge 后 tokens 一律清空并置 tokensStale。
-// - 结构变化保留旧译文但标 translationStale（用户可参考旧译），不直接清空。
+// - 结构变化保留旧译文（用户可参考旧译），不直接清空。
 // - 文本块恒含至少一句（对齐 core 的 check_block_shape，方案 A）：insertBlock 带一个空句，
 //   deleteSentence 删到最后一句时连块一起删。
 
@@ -16,11 +16,8 @@ import { toRaw } from "vue";
 import { shiftRange, shiftedRuby, textChange } from "../../book-layout/model/annotations";
 import type { Block, BlockType, Chapter, Sentence, Translation } from "../../../types/srpkg";
 import {
-  defaultBlockEditState,
   defaultSentenceEditState,
-  isDefaultBlockEditState,
   isDefaultSentenceEditState,
-  type BlockEditState,
   type EditorState,
   type SentenceEditState,
 } from "../../../types/editor";
@@ -103,21 +100,12 @@ function patchSentenceState(
   else editor.sentences[id] = next;
 }
 
-/** 稀疏写入块编辑态。 */
-function patchBlockState(editor: EditorState, id: string, patch: Partial<BlockEditState>): void {
-  const cur = editor.blocks[id] ?? defaultBlockEditState();
-  const next = { ...cur, ...patch };
-  if (isDefaultBlockEditState(next)) delete editor.blocks[id];
-  else editor.blocks[id] = next;
-}
-
 /** 记录已删 id（Set 语义，序列化为数组）；顺带清除其稀疏编辑态。 */
 function recordDeleted(editor: EditorState, ...ids: string[]): void {
   const set = new Set(editor.deletedIds);
   for (const id of ids) {
     set.add(id);
     delete editor.sentences[id];
-    delete editor.blocks[id];
   }
   editor.deletedIds = [...set];
 }
@@ -130,16 +118,11 @@ function isLowSurrogate(code: number): boolean {
   return code >= 0xdc00 && code <= 0xdfff;
 }
 
-/** 空/空白译文视作「无译文」。 */
-function hasTranslation(t: Translation | null): boolean {
-  return t !== null && t.text.length > 0;
-}
-
 // ---- 句级编辑 ---------------------------------------------------------------
 
 /**
  * 改某句原文：清空 tokens 并置 stale。text 一变 token 的 UTF-16 偏移即失效（validate 必拒），
- * MVP 无分词器故清空而非重算。若已有译文，保留 text 但置 translationStale（原文已改，译文待复核）。
+ * MVP 无分词器故清空而非重算。已有译文原样保留。
  * 允许 newText 为空（草稿中间态；导出前的 project_export_check 才拦空句）。
  */
 export function editSentenceText(
@@ -153,7 +136,6 @@ export function editSentenceText(
   const block = findBlock(next.chapter, blockId);
   const sentence = block.sentences[sentenceIndex(block, sentenceId)];
 
-  const hadTranslation = hasTranslation(sentence.translation);
   const change = textChange(sentence.text, newText);
   sentence.ruby = shiftedRuby(sentence, newText);
   for (const note of block.notes) {
@@ -164,17 +146,13 @@ export function editSentenceText(
   sentence.text = newText;
   sentence.tokens = [];
 
-  patchSentenceState(next.editor, sentenceId, {
-    textModified: true,
-    tokensStale: true,
-    ...(hadTranslation ? { translationStale: true } : {}),
-  });
+  patchSentenceState(next.editor, sentenceId, { textModified: true, tokensStale: true });
   return next;
 }
 
 /**
  * 以 UTF-16 偏移把一句拆成两句。原句保留原 id（前半），新片段取新 id（后半）。
- * 两句 tokens 都清空；原译文保留给前半句并置 translationStale（可参考旧译）；后半句无译文。
+ * 两句 tokens 都清空；原译文保留给前半句（可参考旧译）；后半句无译文。
  * offset 硬校验：必须是合法 UTF-16 字符边界（不切 surrogate pair）、`0 < offset < text.length`
  * （禁止空切分）；非法即抛错，不产出空句。
  */
@@ -188,7 +166,6 @@ export function setSentenceLineStart(
   const next = cloneState(chapter, editor);
   const block = findBlock(next.chapter, blockId);
   const index = sentenceIndex(block, sentenceId);
-  if (block.layout?.mode === "composed") throw new Error("请先切换为普通正文，再调整换行。");
   block.sentences[index].line_start = index === 0 || lineStart;
   return next;
 }
@@ -223,7 +200,6 @@ export function splitSentence(
 
   const firstText = text.slice(0, offsetUtf16);
   const secondText = text.slice(offsetUtf16);
-  const hadTranslation = hasTranslation(sentence.translation);
   if (sentence.ruby?.some((ruby) => ruby.start < offsetUtf16 && ruby.end > offsetUtf16)) {
     throw new Error("拆分位置穿过特殊注音，请先调整注音范围。");
   }
@@ -268,11 +244,7 @@ export function splitSentence(
   }
   block.sentences.splice(idx + 1, 0, fragment);
 
-  patchSentenceState(next.editor, sentenceId, {
-    textModified: true,
-    tokensStale: true,
-    ...(hadTranslation ? { translationStale: true } : {}),
-  });
+  patchSentenceState(next.editor, sentenceId, { textModified: true, tokensStale: true });
   patchSentenceState(next.editor, fragmentId, { tokensStale: true });
   return next;
 }
@@ -281,7 +253,6 @@ export function splitSentence(
  * 合并两句相邻句（second 紧跟 first）。保留首句 id，次句 id 记入 deletedIds。
  * text = first.text + second.text；tokens 清空。译文合并（§3）：
  * 都有 → 拼接并 stale；仅一句有 → 留那句并 stale；都无 → null。
- * 合并后 translated=false（需重新确认）。
  */
 export function mergeSentences(
   chapter: Chapter,
@@ -299,10 +270,8 @@ export function mergeSentences(
   }
   const first = block.sentences[firstIdx];
   const second = block.sentences[secondIdx];
-  if (block.layout?.mode === "composed" && second.line_start) {
-    throw new Error("两行具有独立排版，请先切换为普通段落再合并。");
-  }
 
+  const hasTranslation = (t: Translation | null) => t !== null && t.text.length > 0;
   const firstHas = hasTranslation(first.translation);
   const secondHas = hasTranslation(second.translation);
   let merged: Translation | null;
@@ -346,12 +315,7 @@ export function mergeSentences(
   first.translation = merged;
   block.sentences.splice(secondIdx, 1);
 
-  patchSentenceState(next.editor, firstId, {
-    textModified: true,
-    tokensStale: true,
-    translated: false,
-    translationStale: merged !== null,
-  });
+  patchSentenceState(next.editor, firstId, { textModified: true, tokensStale: true });
   recordDeleted(next.editor, secondId);
   return next;
 }
@@ -409,9 +373,6 @@ export function deleteSentence(
   ) {
     throw new Error("这句含有注释或特殊注音，请先移除相关标记。");
   }
-  if (block.layout?.lines.some((line) => line.sentence_id === sentenceId)) {
-    throw new Error("这句是特殊排版行的起点，请先移除对应的行位置设置。");
-  }
   if (block.sentences[idx].line_start && block.sentences[idx + 1])
     block.sentences[idx + 1].line_start = true;
   block.sentences.splice(idx, 1);
@@ -428,7 +389,7 @@ export function deleteSentence(
 
 /**
  * 注入/更新一句译文。空/空白 text 视作清除译文（translation=null）。
- * 非空则写 translation.text + translator，置 translated=true、清 translationStale。
+ * 非空则写 translation.text + translator（人工改写后来源即为 human，AI 标记随之消失）。
  */
 export function injectTranslation(
   chapter: Chapter,
@@ -442,23 +403,7 @@ export function injectTranslation(
   const block = findBlock(next.chapter, blockId);
   const sentence = block.sentences[sentenceIndex(block, sentenceId)];
 
-  if (text.trim().length === 0) {
-    sentence.translation = null;
-    patchSentenceState(next.editor, sentenceId, {
-      translated: false,
-      translationStale: false,
-      translationImported: false,
-      reviewNeeded: false,
-    });
-  } else {
-    sentence.translation = { text, translator };
-    patchSentenceState(next.editor, sentenceId, {
-      translated: translator === "human",
-      translationStale: false,
-      translationImported: false,
-      reviewNeeded: translator !== "human",
-    });
-  }
+  sentence.translation = text.trim().length === 0 ? null : { text, translator };
   return next;
 }
 
@@ -484,8 +429,6 @@ export function splitBlock(
     throw new Error(`splitBlock at ${atSentenceId} would leave an empty block`);
   }
 
-  if (block.layout?.mode === "composed")
-    throw new Error("请先将特殊排版块切换为普通段落，再拆分。");
   const tailIds = new Set(block.sentences.slice(idx).map((sentence) => sentence.id));
   for (const note of block.notes) {
     const ranges = note.ranges ?? [];
@@ -516,7 +459,7 @@ export function splitBlock(
     source_spacing: block.source_spacing
       ? { before: "\n\n", after: block.source_spacing.after }
       : null,
-    layout: block.layout ? { ...block.layout, lines: [], page_break_before: false } : null,
+    layout: block.layout ? { ...block.layout, page_break_before: false } : null,
   };
   block.notes = block.notes.filter((note) => !belongsToTail(note));
   if (block.source_spacing) block.source_spacing.after = "";
@@ -547,9 +490,6 @@ export function mergeBlocks(
   const second = next.chapter.blocks[secondIdx];
   if (!isTextBlock(first) || !isTextBlock(second)) {
     throw new Error(`cannot merge image blocks (${firstBlockId}, ${secondBlockId})`);
-  }
-  if (first.layout?.mode === "composed" || second.layout?.mode === "composed") {
-    throw new Error("请先将特殊排版块切换为普通段落，再合并。");
   }
 
   first.sentences.push(...second.sentences);
@@ -636,56 +576,5 @@ export function setBlockType(
   if (!isTextBlock(block)) throw new Error(`cannot retype image block ${blockId}`);
   block.type = blockType;
   if (block.layout && blockType !== "heading") block.layout.heading_level = null;
-  return next;
-}
-
-/**
- * 人工打标/清除某块的「待复核」。纯编辑态变更（不动内容），稀疏写入 sidecar。
- */
-export function setBlockReviewNeeded(
-  chapter: Chapter,
-  editor: EditorState,
-  blockId: string,
-  reviewNeeded: boolean,
-): EditResult {
-  const next = cloneState(chapter, editor);
-  findBlock(next.chapter, blockId); // 归属校验：块须存在。
-  patchBlockState(next.editor, blockId, { reviewNeeded });
-  return next;
-}
-
-/**
- * 人工标记/清除某句的“待复核”。只改 sidecar，不动正文内容。
- */
-export function setSentenceReviewNeeded(
-  chapter: Chapter,
-  editor: EditorState,
-  blockId: string,
-  sentenceId: string,
-  reviewNeeded: boolean,
-): EditResult {
-  const next = cloneState(chapter, editor);
-  const block = findBlock(next.chapter, blockId);
-  sentenceIndex(block, sentenceId);
-  patchSentenceState(next.editor, sentenceId, { reviewNeeded });
-  return next;
-}
-
-/** Human confirmation changes review state, never the translation's origin. */
-export function confirmTranslation(
-  chapter: Chapter,
-  editor: EditorState,
-  blockId: string,
-  sentenceId: string,
-): EditResult {
-  const next = cloneState(chapter, editor);
-  const block = findBlock(next.chapter, blockId);
-  const sentence = block.sentences[sentenceIndex(block, sentenceId)];
-  if (sentence.translation?.text.trim())
-    patchSentenceState(next.editor, sentenceId, {
-      translated: true,
-      translationStale: false,
-      reviewNeeded: false,
-    });
   return next;
 }

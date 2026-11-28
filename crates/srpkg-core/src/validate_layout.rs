@@ -3,7 +3,6 @@
 use std::collections::HashSet;
 
 use crate::error::{Error, Result};
-use crate::layout::LayoutMode;
 use crate::manifest::{Block, BlockType};
 
 fn invalid(block: &Block, detail: &str) -> Error {
@@ -29,10 +28,6 @@ fn valid_range(text: &str, start: u32, end: u32) -> bool {
     found_start && found_end
 }
 
-fn bounded(value: f64, maximum: f64) -> bool {
-    value.is_finite() && (0.0..=maximum).contains(&value)
-}
-
 pub(crate) fn check_layout(block: &Block) -> Result<()> {
     if let Some(spacing) = &block.source_spacing {
         if !spacing
@@ -47,9 +42,6 @@ pub(crate) fn check_layout(block: &Block) -> Result<()> {
     let Some(layout) = &block.layout else {
         return Ok(());
     };
-    if !bounded(layout.vertical_position, 1.0) {
-        return Err(invalid(block, "vertical_position must be between 0 and 1"));
-    }
     if let Some(level) = layout.heading_level {
         if !(1..=6).contains(&level) || block.block_type != BlockType::Heading {
             return Err(invalid(
@@ -57,45 +49,6 @@ pub(crate) fn check_layout(block: &Block) -> Result<()> {
                 "heading_level requires a heading and must be 1..6",
             ));
         }
-    }
-    if layout.mode == LayoutMode::Flow && !layout.lines.is_empty() {
-        return Err(invalid(
-            block,
-            "authored line positions require composed layout",
-        ));
-    }
-    let mut seen_lines = HashSet::new();
-    let mut previous_row = None;
-    let mut previous_index = None;
-    for line in &layout.lines {
-        let index = block
-            .sentences
-            .iter()
-            .position(|s| s.id == line.sentence_id)
-            .ok_or_else(|| invalid(block, "layout line references a missing sentence"))?;
-        if index != 0 && !block.sentences[index].line_start {
-            return Err(invalid(
-                block,
-                "layout line must reference the start of a source line",
-            ));
-        }
-        if !seen_lines.insert(&line.sentence_id)
-            || previous_index.is_some_and(|previous| index <= previous)
-            || previous_row.is_some_and(|previous| line.row < previous)
-        {
-            return Err(invalid(
-                block,
-                "layout lines must follow the source reading order",
-            ));
-        }
-        if !bounded(line.row, 1024.0) || !bounded(line.inset_em, 256.0) {
-            return Err(invalid(
-                block,
-                "line row or inset exceeds the supported layout bounds",
-            ));
-        }
-        previous_row = Some(line.row);
-        previous_index = Some(index);
     }
     Ok(())
 }

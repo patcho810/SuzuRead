@@ -437,3 +437,65 @@ fn sha256_file(path: &Path) -> Result<String> {
     }
     Ok(format!("{:x}", hasher.finalize()))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use flate2::{write::GzEncoder, Compression};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn builds_multilingual_index_from_small_fixture() {
+        let suffix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("jmdict-pack-test-{suffix}"));
+        fs::create_dir_all(&root).unwrap();
+        let source = root.join("JMdict.gz");
+        let database = root.join("jmdict.sqlite3");
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE JMdict [<!ENTITY n "noun">]>
+<JMdict><entry><ent_seq>1001</ent_seq>
+<k_ele><keb>日本語</keb><ke_pri>ichi1</ke_pri></k_ele>
+<r_ele><reb>にほんご</reb><re_pri>ichi1</re_pri></r_ele>
+<sense><pos>&n;</pos><gloss>Japanese language</gloss><gloss xml:lang="ger">japanische Sprache</gloss></sense>
+</entry></JMdict>"#;
+        let mut encoder = GzEncoder::new(File::create(&source).unwrap(), Compression::default());
+        encoder.write_all(xml.as_bytes()).unwrap();
+        encoder.finish().unwrap();
+        let metadata = Metadata {
+            id: "ja-jmdict".into(),
+            language: "ja".into(),
+            display_name: "JMdict".into(),
+            engine: "jmdict-sqlite".into(),
+            version: "20260718.1".into(),
+            archive_url: "https://github.com/example/jmdict.zip".into(),
+            license_name: "EDRDG".into(),
+            license_url: "https://github.com/example/LICENSE.txt".into(),
+            source_url: "https://www.edrdg.org/pub/Nihongo/JMdict.gz".into(),
+            source_sha256: sha256_file(&source).unwrap(),
+            source_date: "2026-07-18".into(),
+        };
+        build_database(&source, &database, &metadata).unwrap();
+        let connection = Connection::open(database).unwrap();
+        let count: i64 = connection
+            .query_row("SELECT COUNT(*) FROM entries", [], |row| row.get(0))
+            .unwrap();
+        let pos: String = connection
+            .query_row("SELECT value FROM sense_pos", [], |row| row.get(0))
+            .unwrap();
+        let german: String = connection
+            .query_row(
+                "SELECT text FROM glosses WHERE language = 'ger'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 1);
+        assert_eq!(pos, "n");
+        assert_eq!(german, "japanische Sprache");
+        drop(connection);
+        fs::remove_dir_all(root).unwrap();
+    }
+}

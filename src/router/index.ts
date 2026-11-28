@@ -24,22 +24,11 @@ const routes: RouteRecordRaw[] = [
     props: true,
   },
   {
-    path: "/projects",
-    name: "projects",
-    redirect: "/library",
-  },
-  {
     path: "/translate/:projectId",
     name: "translate",
     meta: { activeNav: "library" },
     component: () => import("../features/translate/views/TranslateView.vue"),
     props: true,
-  },
-  {
-    path: "/dictionary",
-    name: "dictionary",
-    meta: { activeNav: "dictionary" },
-    component: () => import("../features/reader/views/DictionaryView.vue"),
   },
   {
     path: "/history",

@@ -3,7 +3,6 @@ import {
   exportProject as apiExportProject,
   saveEditorState,
   saveProjectChapter,
-  type ChapterIssue,
   type ExportResult,
 } from "../../../api/project";
 import type { Chapter } from "../../../types/srpkg";
@@ -22,7 +21,6 @@ export interface TranslatePersistenceState {
   editor: Ref<EditorState>;
   dirty: Ref<boolean>;
   saving: Ref<boolean>;
-  issues: Ref<ChapterIssue[]>;
   errorMsg: Ref<string | null>;
 }
 
@@ -40,8 +38,6 @@ export function useTranslatePersistence(
     const version = generation;
     const projectId = state.projectId.value;
     const chapterFile = state.currentChapterFile.value;
-    const chapter = structuredClone(toRaw(state.chapter.value));
-    const editor = structuredClone(toRaw(state.editor.value));
     const isCurrent = () =>
       version === generation &&
       state.projectId.value === projectId &&
@@ -50,24 +46,13 @@ export function useTranslatePersistence(
     state.dirty.value = false;
     state.errorMsg.value = null;
     try {
-      const newIssues = await services.saveProjectChapter(projectId, chapterFile, chapter);
+      // Snapshot inside the try: a state that cannot be copied is a failed save to report,
+      // not an exception that silently blocks every later save and navigation.
+      const chapter = structuredClone(toRaw(state.chapter.value));
+      const editor = structuredClone(toRaw(state.editor.value));
+      await services.saveProjectChapter(projectId, chapterFile, chapter);
       if (version !== generation) return;
-
-      // 保存章节后把本章最新校验结果合并回 editor sidecar，供下次打开继续展示。
-      const others = editor.lastValidation.filter((issue) => issue.chapterFile !== chapterFile);
-      editor.lastValidation = [...others, ...newIssues];
       await services.saveEditorState(projectId, editor);
-      if (isCurrent()) {
-        state.issues.value = newIssues;
-        const currentEditor = toRaw(state.editor.value);
-        state.editor.value = {
-          ...currentEditor,
-          lastValidation: [
-            ...currentEditor.lastValidation.filter((issue) => issue.chapterFile !== chapterFile),
-            ...newIssues,
-          ],
-        };
-      }
     } catch (cause) {
       if (isCurrent()) {
         state.errorMsg.value = `保存失败：${String(cause)}`;
@@ -94,7 +79,7 @@ export function useTranslatePersistence(
     else await saveQueue.flush();
   }
 
-  async function exportProject(autoImport: boolean): Promise<ExportResult | null> {
+  async function exportProject(): Promise<ExportResult | null> {
     const projectId = state.projectId.value;
     const version = generation;
     if (!projectId) return null;
@@ -103,14 +88,10 @@ export function useTranslatePersistence(
       throw new Error("工程已切换，请在当前工程中重新导出");
     if (state.dirty.value) throw new Error("保存失败，无法导出最新内容，请重试");
     try {
-      return await services.exportProject(projectId, autoImport);
+      return await services.exportProject(projectId);
     } catch (cause) {
       const parsed = parseExportIssues(cause);
-      if (parsed) {
-        if (version === generation && state.projectId.value === projectId)
-          state.issues.value = parsed;
-        throw new ExportCheckFailed(parsed);
-      }
+      if (parsed) throw new ExportCheckFailed(parsed);
       throw cause;
     }
   }

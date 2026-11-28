@@ -1,20 +1,22 @@
-/** Author intent persisted in srpkg. Pixel measurements and page numbers are transient. */
+/**
+ * Author intent persisted in srpkg (spec 2.2). Screen pages are never stored.
+ * Older packages may also carry `mode` / `lines` / `vertical_position`; those are ignored.
+ */
 export interface BlockLayout {
-  mode: "flow" | "composed";
   page_break_before: boolean;
   page_break_after: boolean;
   align: "start" | "center" | "end";
-  /** Fraction of the available vertical space on an isolated page (0…1). */
-  vertical_position: number;
   heading_level: number | null;
-  lines: LinePosition[];
 }
 
-export interface LinePosition {
-  sentence_id: string;
-  /** Relative baseline-grid row; fractional values allow fine adjustment. */
-  row: number;
-  inset_em: number;
+/** A content address that survives resizing and mode switches. */
+export interface TextLocation {
+  blockId: string | null;
+  sentenceId: string | null;
+  offset: number;
+  noteId?: string | null;
+  /** Source offsets are sentence-relative; translation offsets are block-relative. */
+  textKind?: "source" | "translation";
 }
 
 export interface TextRange {
@@ -33,13 +35,5 @@ export interface RubyAnnotation {
 }
 
 export function defaultBlockLayout(): BlockLayout {
-  return {
-    mode: "flow",
-    page_break_before: false,
-    page_break_after: false,
-    align: "start",
-    vertical_position: 0,
-    heading_level: null,
-    lines: [],
-  };
+  return { page_break_before: false, page_break_after: false, align: "start", heading_level: null };
 }

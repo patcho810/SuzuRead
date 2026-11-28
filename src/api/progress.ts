@@ -1,7 +1,7 @@
 // 续读进度命令的 invoke 封装。
 // 阅读时（防抖）保存当前章 + 块 + 滚动比例；打开书籍时取回并滚回。
 import { invoke } from "@tauri-apps/api/core";
-import type { TextLocation } from "../features/book-layout/model/pagePositions";
+import type { TextLocation } from "../types/layout";
 
 /** 一条续读记录 —— 与 db::progress::ReadingProgress 对齐（serde camelCase）。 */
 export interface ReadingProgress {

@@ -101,3 +101,6 @@ fn normalize(value: &str) -> String {
         .replace('’', "'")
         .to_lowercase()
 }
+
+#[cfg(test)]
+pub(crate) mod tests;

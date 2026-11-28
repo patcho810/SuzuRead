@@ -4,38 +4,30 @@ import {
   saveReadingProgress,
   type ReadingProgress,
 } from "../../../api/progress";
-import type { PagePosition } from "../../book-layout/model/pagePositions";
+import type { TextLocation } from "../../../types/layout";
 
 interface ProgressOptions {
   getChapterId: () => string | undefined;
   onError?: (message: string) => void;
 }
 
-/** Snapshot the chapter together with its location, even if a later save is delayed. */
+/** Debounced save of the reading location; the chapter is captured with the location. */
 export function useReadingProgress(
   libraryId: Ref<string>,
   options: ProgressOptions,
   services = { load: getReadingProgress, save: saveReadingProgress },
 ) {
-  const saved = ref<ReadingProgress | null>(null);
   const progress = ref(0);
   let timer: ReturnType<typeof setTimeout> | null = null;
-  let pending: { libraryId: string; chapterId: string; position: PagePosition } | null = null;
+  let pending: { libraryId: string; chapterId: string; location: TextLocation } | null = null;
   let writing = Promise.resolve();
-  let loadGeneration = 0;
 
-  async function loadSaved() {
-    const generation = ++loadGeneration;
-    const id = libraryId.value;
+  async function loadSaved(): Promise<ReadingProgress | null> {
     try {
-      const loaded = await services.load(id);
-      if (generation !== loadGeneration || id !== libraryId.value) return null;
-      saved.value = loaded;
+      return await services.load(libraryId.value);
     } catch {
-      if (generation !== loadGeneration || id !== libraryId.value) return null;
-      saved.value = null;
+      return null;
     }
-    return saved.value;
   }
 
   function saveNow(): Promise<void> {
@@ -45,44 +37,33 @@ export function useReadingProgress(
     pending = null;
     if (!snapshot) return writing;
     // Writes stay ordered across chapter changes and unmounts.
-    writing = writing.then(async () => {
-      try {
-        await services.save(
+    writing = writing.then(() =>
+      services
+        .save(
           snapshot.libraryId,
           snapshot.chapterId,
-          snapshot.position.blockId,
+          snapshot.location.blockId,
           0,
-          snapshot.position,
-        );
-      } catch (cause) {
-        options.onError?.(`保存续读位置失败：${String(cause)}`);
-      }
-    });
+          snapshot.location,
+        )
+        .catch((cause) => options.onError?.(`保存续读位置失败：${String(cause)}`)),
+    );
     return writing;
   }
 
-  function update(position: PagePosition) {
+  function update(location: TextLocation, ratio: number) {
     const chapterId = options.getChapterId();
-    if (!chapterId || !position.total) return;
-    progress.value = position.total > 1 ? position.page / (position.total - 1) : 1;
-    pending = { libraryId: libraryId.value, chapterId, position: { ...position } };
+    if (!chapterId) return;
+    progress.value = ratio;
+    pending = { libraryId: libraryId.value, chapterId, location: { ...location } };
     if (timer) clearTimeout(timer);
     timer = setTimeout(() => void saveNow(), 600);
   }
 
-  watch(
-    libraryId,
-    () => {
-      loadGeneration++;
-      void saveNow();
-      saved.value = null;
-      progress.value = 0;
-    },
-    { flush: "sync" },
-  );
-  onScopeDispose(() => {
-    loadGeneration++;
+  watch(libraryId, () => {
     void saveNow();
+    progress.value = 0;
   });
-  return { saved, progress, loadSaved, saveNow, update };
+  onScopeDispose(() => void saveNow());
+  return { progress, loadSaved, saveNow, update };
 }

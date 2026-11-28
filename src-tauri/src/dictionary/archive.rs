@@ -110,3 +110,80 @@ fn extract_files(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+
+    use uuid::Uuid;
+    use zip::{write::SimpleFileOptions, ZipWriter};
+
+    use super::*;
+
+    #[test]
+    fn extracts_only_complete_whitelisted_archives() {
+        let root =
+            std::env::temp_dir().join(format!("suzuread-dictionary-test-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let archive = root.join("valid.zip");
+        write_test_archive(&archive, TOKENIZER_REQUIRED_FILES.as_slice(), 8);
+        let output = root.join("out");
+        extract_dictionary_archive(&archive, &output, 1024, ResourceKind::Tokenizer).unwrap();
+        for name in TOKENIZER_REQUIRED_FILES {
+            assert!(output.join(name).is_file());
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn rejects_missing_unexpected_and_oversized_archive_entries() {
+        let root =
+            std::env::temp_dir().join(format!("suzuread-dictionary-test-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+
+        let missing = root.join("missing.zip");
+        write_test_archive(&missing, &TOKENIZER_REQUIRED_FILES[..6], 8);
+        assert!(extract_dictionary_archive(
+            &missing,
+            &root.join("missing-out"),
+            1024,
+            ResourceKind::Tokenizer,
+        )
+        .is_err());
+
+        let mut names = TOKENIZER_REQUIRED_FILES.to_vec();
+        names.push("../escape");
+        let unexpected = root.join("unexpected.zip");
+        write_test_archive(&unexpected, &names, 8);
+        assert!(extract_dictionary_archive(
+            &unexpected,
+            &root.join("unexpected-out"),
+            1024,
+            ResourceKind::Tokenizer,
+        )
+        .is_err());
+
+        let oversized = root.join("oversized.zip");
+        write_test_archive(&oversized, TOKENIZER_REQUIRED_FILES.as_slice(), 64);
+        assert!(extract_dictionary_archive(
+            &oversized,
+            &root.join("oversized-out"),
+            100,
+            ResourceKind::Tokenizer,
+        )
+        .is_err());
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    fn write_test_archive(path: &Path, names: &[&str], bytes_per_file: usize) {
+        let file = File::create(path).unwrap();
+        let mut writer = ZipWriter::new(file);
+        let options = SimpleFileOptions::default();
+        for name in names {
+            writer.start_file(name, options).unwrap();
+            writer.write_all(&vec![7; bytes_per_file]).unwrap();
+        }
+        writer.finish().unwrap();
+    }
+}

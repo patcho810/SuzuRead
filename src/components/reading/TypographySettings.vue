@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 阅读排版设置：从顶栏 ⋯ 弹出，逐项滑块调节缩进/字距/行距/段距/正文边距。
-// 只读写共享阅读排版 store；数值即时落到 CSS 变量，reader/translate 都可复用。
-import { NButton, NPopover, NSlider, NSwitch, NTooltip } from "naive-ui";
+// 只读写阅读排版 store；数值即时落到 CSS 变量（阅读页与翻译页的预览共用）。
+import { NButton, NPopover, NSlider, NSwitch } from "naive-ui";
 import { storeToRefs } from "pinia";
 import { useReadingTypographyStore, TYPOGRAPHY_RANGES } from "../../stores/readingTypography";
 import { useReadingPalette } from "../../theme/useReadingPalette";
@@ -29,13 +29,9 @@ const rows: {
 
 <template>
   <NPopover trigger="click" placement="bottom-end" :width="288">
+    <!-- No hover tooltip here: it would stay up over the open panel. -->
     <template #trigger>
-      <NTooltip trigger="hover">
-        <template #trigger>
-          <NButton quaternary circle class="icon-button">⋯</NButton>
-        </template>
-        阅读设置
-      </NTooltip>
+      <NButton quaternary circle aria-label="阅读排版" title="阅读排版">Aa</NButton>
     </template>
 
     <div class="typo-panel" :style="readerVars">
@@ -59,23 +55,21 @@ const rows: {
       </div>
 
       <div class="typo-row typo-row--switch">
-        <span>当前段高亮</span>
-        <NSwitch v-model:value="prefs.highlightCurrentLine" size="small" />
+        <span>翻页模式</span>
+        <NSwitch v-model:value="prefs.paged" size="small" />
       </div>
     </div>
   </NPopover>
 </template>
 
 <style scoped>
-.icon-button {
-  color: var(--r-text-strong, #f1efe7);
-}
-
 .typo-panel__head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   margin-bottom: 8px;
+  border-bottom: 1px solid var(--r-border);
+  padding-bottom: 8px;
 }
 
 .typo-row {
@@ -90,7 +84,7 @@ const rows: {
 }
 
 .typo-row__value {
-  color: var(--r-text-faint, #8b8fa3);
+  color: var(--r-text-faint);
   font-variant-numeric: tabular-nums;
 }
 
@@ -101,7 +95,7 @@ const rows: {
   justify-content: space-between;
   margin-top: 4px;
   padding-top: 12px;
-  border-top: 1px solid var(--r-border, #30332f);
+  border-top: 1px solid var(--r-border);
   font-size: 13px;
 }
 </style>
