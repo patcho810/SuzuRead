@@ -18,6 +18,9 @@
   color-scheme: light;
   --font-ui: "Plus Jakarta Sans", "Noto Sans SC", "Microsoft YaHei UI", system-ui, sans-serif;
   --font-reader: "Source Serif 4", "Noto Serif CJK JP", "Yu Mincho", "Hiragino Mincho ProN", serif;
+  --font-reader-zh:
+    "Source Serif 4", "Noto Serif SC", "Songti SC", "STSong", "SimSun", "Noto Serif CJK JP",
+    "Yu Mincho", serif;
   /* Small labels use the UI face; kept as its own token so they can diverge later. */
   --font-label: var(--font-ui);
   --accent: #e96821;

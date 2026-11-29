@@ -154,12 +154,12 @@ mod tests {
             display_name: "日本語 IPAdic".into(),
             engine: "lindera-ipadic".into(),
             version: "2.7.0-20070801.1".into(),
-            archive_url: "https://github.com/patcho810/SuzuRead/releases/download/dictionary-ja-ipadic-1/ja-ipadic.zip".into(),
+            archive_url: "https://github.com/patcho810/SuzuRead-Resources/releases/download/dictionary-ja-ipadic-1/ja-ipadic.zip".into(),
             archive_sha256: "a".repeat(64),
             archive_bytes: 1024,
             installed_bytes: 2048,
             license_name: "IPAdic License".into(),
-            license_url: "https://github.com/patcho810/SuzuRead/releases/download/dictionary-ja-ipadic-1/LICENSE.txt".into(),
+            license_url: "https://github.com/patcho810/SuzuRead-Resources/releases/download/dictionary-ja-ipadic-1/LICENSE.txt".into(),
         }
     }
 

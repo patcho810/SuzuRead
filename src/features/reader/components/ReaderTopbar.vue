@@ -5,13 +5,12 @@ import { NButton, NDropdown, NSelect, NTooltip } from "naive-ui";
 import type { DropdownOption } from "naive-ui";
 import TypographySettings from "../../../components/reading/TypographySettings.vue";
 import type { ChapterMeta } from "../../../types/srpkg";
-import type { ViewMode } from "../types";
 
 type MenuKey = "open-dictionary" | "open-glossary" | "toggle-word-mode" | "edit";
 
 const props = defineProps<{
   bookTitle: string;
-  viewMode: ViewMode;
+  showFocus: boolean;
   chapters: ChapterMeta[];
   currentChapterFile: string;
   progressPercent: number;
@@ -21,7 +20,7 @@ const props = defineProps<{
   canEdit?: boolean;
 }>();
 const emit = defineEmits<{
-  (e: "update:viewMode", value: ViewMode): void;
+  (e: "toggle-focus"): void;
   (e: "update:currentChapterFile", value: string): void;
   (e: "back" | "toggle-ai" | "search" | MenuKey): void;
 }>();
@@ -29,11 +28,6 @@ const emit = defineEmits<{
 const chapterOptions = computed(() =>
   props.chapters.map((chapter) => ({ label: chapter.title, value: chapter.file })),
 );
-const modes: { value: ViewMode; label: string; title: string }[] = [
-  { value: "original", label: "原文", title: "只看原文" },
-  { value: "bilingual", label: "双语", title: "段落对照" },
-  { value: "interlinear", label: "逐句", title: "逐句对照" },
-];
 // Less frequent actions live in one menu instead of a row of buttons.
 const menuOptions = computed<DropdownOption[]>(() => [
   { key: "open-dictionary", label: "查词典" },
@@ -74,18 +68,23 @@ const menuOptions = computed<DropdownOption[]>(() => [
       <span class="reader-progress" :title="`本章阅读进度 ${progressPercent}%`">
         {{ progressPercent }}%
       </span>
-      <div class="mode-switch" role="group" aria-label="阅读模式">
-        <button
-          v-for="mode in modes"
-          :key="mode.value"
-          type="button"
-          :title="mode.title"
-          :aria-pressed="viewMode === mode.value"
-          @click="emit('update:viewMode', mode.value)"
-        >
-          {{ mode.label }}
-        </button>
-      </div>
+      <NTooltip placement="bottom">
+        <template #trigger>
+          <button
+            type="button"
+            class="focus-toggle"
+            :aria-pressed="showFocus"
+            @click="emit('toggle-focus')"
+          >
+            焦点
+          </button>
+        </template>
+        {{
+          showFocus
+            ? "隐藏焦点高亮（↑↓ 仍可滑屏 · 改用鼠标点击看译文）"
+            : "显示焦点高亮（↑↓ 切段 · ←→ 切句 · 空格 显隐译文）"
+        }}
+      </NTooltip>
       <NTooltip placement="bottom">
         <template #trigger>
           <NButton quaternary circle aria-label="书内搜索" @click="emit('search')">
@@ -170,33 +169,29 @@ const menuOptions = computed<DropdownOption[]>(() => [
   font-variant-numeric: tabular-nums;
 }
 
-.mode-switch {
-  display: flex;
+.focus-toggle {
   margin-right: 4px;
   border: 1px solid var(--r-border);
   border-radius: var(--radius-sm);
-  padding: 2px;
-}
-
-.mode-switch button {
-  border: 0;
-  border-radius: 5px;
-  padding: 3px 10px;
+  padding: 4px 11px;
   color: var(--r-text-dim);
   background: transparent;
   font-size: 12px;
   cursor: pointer;
   transition:
     color var(--transition-base),
+    border-color var(--transition-base),
     background var(--transition-base);
 }
 
-.mode-switch button:hover {
+.focus-toggle:hover {
   color: var(--r-text);
+  border-color: var(--r-text-faint);
 }
 
-.mode-switch button[aria-pressed="true"] {
+.focus-toggle[aria-pressed="true"] {
   color: var(--r-accent);
+  border-color: color-mix(in srgb, var(--r-accent) 40%, var(--r-border));
   background: var(--r-panel-bg);
 }
 

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 阅读排版设置：从顶栏 ⋯ 弹出，逐项滑块调节缩进/字距/行距/段距/正文边距。
 // 只读写阅读排版 store；数值即时落到 CSS 变量（阅读页与翻译页的预览共用）。
-import { NButton, NPopover, NSlider, NSwitch } from "naive-ui";
+import { NButton, NPopover, NSlider } from "naive-ui";
 import { storeToRefs } from "pinia";
 import { useReadingTypographyStore, TYPOGRAPHY_RANGES } from "../../stores/readingTypography";
 import { useReadingPalette } from "../../theme/useReadingPalette";
@@ -19,11 +19,10 @@ const rows: {
   format: (v: number) => string;
 }[] = [
   { key: "fontSize", label: "字号", format: (v) => `${v}px` },
-  { key: "indent", label: "段首缩进", format: (v) => `${v} 字` },
   { key: "letterSpacing", label: "字间距", format: (v) => v.toFixed(2) },
   { key: "lineHeight", label: "行间距", format: (v) => v.toFixed(2) },
   { key: "paragraphGap", label: "段间距", format: (v) => `${v}px` },
-  { key: "pagePadding", label: "正文边距", format: (v) => `${v}px` },
+  { key: "contentWidth", label: "版心宽度", format: (v) => `${v}px` },
 ];
 </script>
 
@@ -53,11 +52,6 @@ const rows: {
           :tooltip="false"
         />
       </div>
-
-      <div class="typo-row typo-row--switch">
-        <span>翻页模式</span>
-        <NSwitch v-model:value="prefs.paged" size="small" />
-      </div>
     </div>
   </NPopover>
 </template>
@@ -86,16 +80,5 @@ const rows: {
 .typo-row__value {
   color: var(--r-text-faint);
   font-variant-numeric: tabular-nums;
-}
-
-/* 布尔开关行：标签与开关左右对齐，与滑块行区分。 */
-.typo-row--switch {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-top: 4px;
-  padding-top: 12px;
-  border-top: 1px solid var(--r-border);
-  font-size: 13px;
 }
 </style>

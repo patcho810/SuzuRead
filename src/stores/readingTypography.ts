@@ -5,35 +5,32 @@
 //
 // 持久化：localStorage（webview 自带，不需要任何 Tauri capability，不碰 store:*/fs:*）。
 // 接口刻意与后端解耦——将来若改存 SQLite settings 表，只需替换 load/persist 两处。
-import { defineStore } from "pinia";
+import { acceptHMRUpdate, defineStore } from "pinia";
 import { computed, reactive, watch } from "vue";
 
 /** 一组排版数值。单位见各字段注释。 */
 export interface ReadingTypography {
   /** 正文字号（px）。标题按比例放大。 */
   fontSize: number;
-  /** 段首缩进（em，相对正文字号）。0 = 不缩进。 */
-  indent: number;
   /** 字间距 letter-spacing（em）。 */
   letterSpacing: number;
   /** 行高 line-height（无单位倍数）。 */
   lineHeight: number;
   /** 段间距（px）——相邻块的基础间隔，也是「大留白」(gap_before) 的单位。 */
   paragraphGap: number;
-  /** 正文与左右边界的间距（px）。 */
-  pagePadding: number;
-  /** 翻页模式（浏览器分栏）；false = 连续滚动。 */
+  /** 正文版心最大宽度（px）；宽屏下仍会为右侧译文旁注预留空间。 */
+  contentWidth: number;
+  /** 翻页模式（保留兼容字段，当前固定走连续滚动）。 */
   paged: boolean;
 }
 
 /** 出厂默认，对齐既有阅读视觉。 */
 export const DEFAULT_TYPOGRAPHY: ReadingTypography = {
   fontSize: 24,
-  indent: 2,
   letterSpacing: 0,
   lineHeight: 1.75,
   paragraphGap: 22,
-  pagePadding: 24,
+  contentWidth: 660,
   paged: false,
 };
 
@@ -46,11 +43,10 @@ export const TYPOGRAPHY_RANGES: Record<
   { min: number; max: number; step: number }
 > = {
   fontSize: { min: 14, max: 40, step: 1 },
-  indent: { min: 0, max: 4, step: 0.5 },
   letterSpacing: { min: 0, max: 0.3, step: 0.01 },
   lineHeight: { min: 1.4, max: 2.4, step: 0.05 },
   paragraphGap: { min: 4, max: 48, step: 2 },
-  pagePadding: { min: 0, max: 96, step: 4 },
+  contentWidth: { min: 420, max: 860, step: 20 },
 };
 
 const STORAGE_KEY = "suzuread.reader.typography";
@@ -71,14 +67,13 @@ function load(): ReadingTypography {
     const parsed = JSON.parse(raw) as Partial<ReadingTypography>;
     return {
       fontSize: clamp("fontSize", parsed.fontSize ?? DEFAULT_TYPOGRAPHY.fontSize),
-      indent: clamp("indent", parsed.indent ?? DEFAULT_TYPOGRAPHY.indent),
       letterSpacing: clamp(
         "letterSpacing",
         parsed.letterSpacing ?? DEFAULT_TYPOGRAPHY.letterSpacing,
       ),
       lineHeight: clamp("lineHeight", parsed.lineHeight ?? DEFAULT_TYPOGRAPHY.lineHeight),
       paragraphGap: clamp("paragraphGap", parsed.paragraphGap ?? DEFAULT_TYPOGRAPHY.paragraphGap),
-      pagePadding: clamp("pagePadding", parsed.pagePadding ?? DEFAULT_TYPOGRAPHY.pagePadding),
+      contentWidth: clamp("contentWidth", parsed.contentWidth ?? DEFAULT_TYPOGRAPHY.contentWidth),
       paged: parsed.paged === true,
     };
   } catch {
@@ -105,13 +100,10 @@ export const useReadingTypographyStore = defineStore("readerTypography", () => {
   /** 正文 CSS 变量：阅读页与翻译页的「预览」共用；翻译编辑区的字号另见 editorPrefs。 */
   const cssVars = computed(() => ({
     "--reader-font-size": `${prefs.fontSize}px`,
-    "--reader-indent": `${prefs.indent}em`,
-    // The same indent in pixels, so a smaller-type translation lines up under its source.
-    "--reader-indent-px": `${prefs.indent * prefs.fontSize}px`,
     "--reader-letter-spacing": `${prefs.letterSpacing}em`,
     "--reader-line-height": String(prefs.lineHeight),
     "--reader-para-gap": `${prefs.paragraphGap}px`,
-    "--reader-page-padding": `${prefs.pagePadding}px`,
+    "--reader-content-width": `${prefs.contentWidth}px`,
   }));
 
   function reset() {
@@ -120,3 +112,7 @@ export const useReadingTypographyStore = defineStore("readerTypography", () => {
 
   return { prefs, cssVars, reset };
 });
+
+if (import.meta.hot) {
+  import.meta.hot.accept(acceptHMRUpdate(useReadingTypographyStore, import.meta.hot));
+}

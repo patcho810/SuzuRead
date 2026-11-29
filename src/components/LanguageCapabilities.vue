@@ -4,7 +4,6 @@ import { NButton } from "naive-ui";
 import {
   getLanguageCapabilities,
   installDictionary,
-  installLocalDictionary,
   refreshDictionaryCatalog,
   onDictionaryInstallProgress,
   type LanguageCapability,
@@ -42,11 +41,8 @@ async function install(id: string) {
   installing.value = true;
   error.value = null;
   try {
-    if (id === "en-ecdict") await installLocalDictionary();
-    else {
-      await refreshDictionaryCatalog();
-      await installDictionary(id);
-    }
+    await refreshDictionaryCatalog();
+    await installDictionary(id);
     await reload();
   } catch (cause) {
     error.value = `资源安装失败：${String(cause)}`;
@@ -91,12 +87,9 @@ onBeforeUnmount(() => {
           :loading="installing"
           @click="install(selected![kind].resourceId!)"
         >
-          {{ primary === "en" ? "安装本地词典包" : "安装" }}
+          安装
         </NButton>
       </div>
-      <p v-if="primary === 'en' && selected?.lexicon.status === 'missing'">
-        选择 SuzuRead 的 ECDICT ZIP 资源包；安装后可断网查词。
-      </p>
     </template>
     <div v-if="error" class="capability-error" role="alert">
       {{ error }}

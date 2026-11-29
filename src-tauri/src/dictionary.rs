@@ -37,7 +37,7 @@ use crate::{
 };
 
 const DEFAULT_CATALOG_URL: &str =
-    "https://github.com/patcho810/SuzuRead/releases/download/dictionary-catalog-v1/catalog.json";
+    "https://github.com/patcho810/SuzuRead-Resources/releases/download/dictionary-catalog-v1/catalog.json";
 const PROGRESS_EVENT: &str = "dictionary-install-progress";
 const MAX_BATCH_TEXTS: usize = 256;
 const MAX_BATCH_UTF8_BYTES: usize = 1024 * 1024;

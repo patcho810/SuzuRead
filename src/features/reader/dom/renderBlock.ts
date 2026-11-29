@@ -34,8 +34,16 @@ export function renderBlock(block: Block, options: BlockRenderOptions): HTMLElem
     ? blankSourceLines(block.source_spacing.before, options.firstInChapter)
     : block.gap_before;
   const blankAfter = block.source_spacing ? blankSourceLines(block.source_spacing.after) : 0;
-  if (blankBefore) root.style.paddingTop = `calc(${blankBefore} * var(--flow-line))`;
-  if (blankAfter) root.style.paddingBottom = `calc(${blankAfter} * var(--flow-line))`;
+  if (blankBefore) {
+    const pad = `calc(${blankBefore} * var(--flow-line))`;
+    root.style.paddingTop = pad;
+    root.style.setProperty("--flow-pad-top", pad);
+  }
+  if (blankAfter) {
+    const pad = `calc(${blankAfter} * var(--flow-line))`;
+    root.style.paddingBottom = pad;
+    root.style.setProperty("--flow-pad-bottom", pad);
+  }
   if (block.source_spacing) root.classList.add("flow-block--literal");
 
   const layout = block.layout;

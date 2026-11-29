@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, toRef } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, toRef } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { NEmpty, NSpin, NDrawer, NDrawerContent, useMessage } from "naive-ui";
 import DictionaryPanel from "../components/DictionaryPanel.vue";
@@ -7,6 +7,14 @@ import { getBook, setBookWordMode, type BookRecord, type WordMode } from "../../
 import ReaderTopbar from "../components/ReaderTopbar.vue";
 import BookFlow from "../components/BookFlow.vue";
 import type { FlowTarget } from "../model/flowSections";
+import {
+  focusOnClick,
+  focusedSentenceOf,
+  initialFocus,
+  stepFocusBlock,
+  stepFocusSentence,
+  type ReaderFocus,
+} from "../model/focusNavigation";
 import { srpkgAssetUrl } from "../../../api/asset";
 import AiPanel from "../components/AiPanel.vue";
 import WordLookupPopover from "../components/WordLookupPopover.vue";
@@ -21,7 +29,7 @@ import { useReadingTypographyStore } from "../../../stores/readingTypography";
 import { useReaderPanelsStore } from "../stores/readerPanels";
 import { useReadingPalette } from "../../../theme/useReadingPalette";
 import type { ChatContext } from "../../../api/ai";
-import type { TokenAnchor, ViewMode } from "../types";
+import type { TokenAnchor } from "../types";
 import type { Sentence, Token } from "../../../types/srpkg";
 import type { TextLocation, TextRange } from "../../../types/layout";
 import BookSearch from "../../book-search/BookSearch.vue";
@@ -38,7 +46,8 @@ const props = defineProps<{ libraryId: string }>();
 const message = useMessage();
 const router = useRouter();
 const route = useRoute();
-const viewMode = ref<ViewMode>("bilingual");
+/** 是否显示焦点高亮（隐藏时焦点状态仍持续维护用于滑屏，但不显示高亮，译文改由鼠标点击查看）。 */
+const showFocus = ref(true);
 const typography = useReadingTypographyStore();
 const panels = useReaderPanelsStore();
 const readerVars = useReadingPalette();
@@ -49,7 +58,10 @@ const typographyKey = computed(() => JSON.stringify(typography.cssVars));
 const assetUrl = (path: string) => srpkgAssetUrl(props.libraryId, path);
 const initializing = ref(true);
 const lookupAnchor = ref<TokenAnchor | null>(null);
-/** AI 面板的当前句：点正文句子只设为当前句，由面板按钮决定是否发请求。 */
+/** 贯穿「聚焦 / 原文」两种模式的统一焦点（原文模式下隐形跟随，不显示高亮条）。 */
+const readingFocus = ref<ReaderFocus | null>(null);
+const translationOpen = ref(false);
+/** AI 面板的当前句：点正文句子或聚焦切换时同步，由面板按钮决定是否发请求。 */
 const focusedSentence = ref<Sentence | null>(null);
 const drawer = ref<"glossary" | "dictionary" | "search" | null>(null);
 const book = ref<BookRecord | null>(null);
@@ -70,12 +82,17 @@ const {
 } = useChapter(props.libraryId, {
   onError: (msg) => message.error(msg),
   onChapterLoaded: () => {
-    // 对话跨章节保留；当前句属于旧章节，清掉。
+    // 对话跨章节保留；当前句与译文展开属于旧章节，清掉。
     focusedSentence.value = null;
     lookupAnchor.value = null;
+    translationOpen.value = false;
     if (!initializing.value) {
       chapterTarget.value = nextChapterTarget;
       nextChapterTarget = "start";
+      const next = initialFocus(chapterBlocks.value, chapterTarget.value);
+      readingFocus.value = next;
+      focusedSentence.value = focusedSentenceOf(chapterBlocks.value, next);
+      void nextTick(() => next && flowRef.value?.centerFocus(next, true));
     }
   },
 });
@@ -236,9 +253,47 @@ function openAiSettings() {
   void router.push({ name: "settings", query: { section: "ai" } });
 }
 
-// 再点一次同一句取消选中。
-function toggleFocus(sentence: Sentence) {
-  focusedSentence.value = focusedSentence.value?.id === sentence.id ? null : sentence;
+function toggleShowFocus() {
+  showFocus.value = !showFocus.value;
+  translationOpen.value = false;
+}
+
+function applyFocus(
+  next: ReaderFocus | null,
+  options: { center?: boolean; instant?: boolean; keepTranslation?: boolean } = {},
+) {
+  const changed =
+    next?.blockId !== readingFocus.value?.blockId ||
+    next?.sentenceId !== readingFocus.value?.sentenceId;
+  readingFocus.value = next;
+  if (changed && !options.keepTranslation) translationOpen.value = false;
+  focusedSentence.value = focusedSentenceOf(blocks.value, next);
+  if (next && options.center !== false) {
+    void nextTick(() => flowRef.value?.centerFocus(next, options.instant));
+  }
+}
+
+function onFocusClick(blockId: string, sentenceId: string | null) {
+  if (!showFocus.value) {
+    // 隐藏焦点时禁用 Space 查译文，改为鼠标点击直接切换该段译文（不强制滚屏）。
+    const sameBlock = readingFocus.value?.blockId === blockId;
+    if (sameBlock && translationOpen.value) {
+      translationOpen.value = false;
+      return;
+    }
+    applyFocus({ blockId, sentenceId: null }, { center: false, keepTranslation: true });
+    translationOpen.value = true;
+    return;
+  }
+  const next = focusOnClick(blocks.value, readingFocus.value, blockId, sentenceId);
+  applyFocus(next, { center: true });
+}
+
+function onScrollFocus(blockId: string) {
+  if (readingFocus.value?.blockId === blockId) return;
+  readingFocus.value = { blockId, sentenceId: null };
+  translationOpen.value = false;
+  focusedSentence.value = focusedSentenceOf(blocks.value, readingFocus.value);
 }
 
 // 查词弹窗的「问 AI」：打开面板，把词所在句设为当前句，并立即提问。
@@ -269,8 +324,9 @@ function goChapter(delta: number) {
 
 function navigateSearch(match: BookSearchMatch) {
   drawer.value = null;
-  if (match.chapterFile === currentChapterFile.value) flowRef.value?.jumpTo(match);
-  else openChapter(match.chapterFile, match);
+  if (match.chapterFile === currentChapterFile.value) {
+    applyFocus(initialFocus(blocks.value, match), { center: true, instant: true });
+  } else openChapter(match.chapterFile, match);
 }
 
 function onPosition(location: TextLocation, ratio: number) {
@@ -285,15 +341,35 @@ function onKeydown(event: KeyboardEvent) {
   if (target?.closest("input, textarea, select, button, [contenteditable=true], [role=dialog]"))
     return;
   const flow = flowRef.value;
+
   const actions: Record<string, () => void> = {
-    " ": () => flow?.turnPage(event.shiftKey ? -1 : 1),
+    ArrowDown: () => applyFocus(stepFocusBlock(blocks.value, readingFocus.value, 1)),
+    ArrowUp: () => applyFocus(stepFocusBlock(blocks.value, readingFocus.value, -1)),
     PageDown: () => flow?.turnPage(1),
     PageUp: () => flow?.turnPage(-1),
-    Home: () => flow?.jumpTo("start"),
-    End: () => flow?.jumpTo("end"),
-    ...(typography.prefs.paged
-      ? { ArrowRight: () => flow?.turnPage(1), ArrowLeft: () => flow?.turnPage(-1) }
-      : {}),
+    Home: () => applyFocus(initialFocus(blocks.value, "start"), { instant: true }),
+    End: () => applyFocus(initialFocus(blocks.value, "end"), { instant: true }),
+    Escape: () => {
+      if (translationOpen.value) translationOpen.value = false;
+      else if (showFocus.value && readingFocus.value?.sentenceId) {
+        applyFocus({ blockId: readingFocus.value.blockId, sentenceId: null }, { center: false });
+      }
+    },
+    ...(showFocus.value
+      ? {
+          ArrowRight: () => applyFocus(stepFocusSentence(blocks.value, readingFocus.value, 1)),
+          ArrowLeft: () => applyFocus(stepFocusSentence(blocks.value, readingFocus.value, -1)),
+          " ": () => {
+            if (!readingFocus.value) {
+              const next = initialFocus(blocks.value, chapterTarget.value);
+              applyFocus(next, { center: true });
+            }
+            if (readingFocus.value) translationOpen.value = !translationOpen.value;
+          },
+        }
+      : {
+          " ": () => flow?.turnPage(event.shiftKey ? -1 : 1),
+        }),
   };
   const action = actions[event.key];
   if (!action) return;
@@ -328,7 +404,13 @@ async function openBook() {
       offset: saved.textOffset ?? 0,
     };
   }
+  const startFocus = initialFocus(blocks.value, chapterTarget.value);
+  readingFocus.value = startFocus;
+  focusedSentence.value = focusedSentenceOf(blocks.value, startFocus);
   initializing.value = false;
+  if (startFocus) {
+    void nextTick(() => flowRef.value?.centerFocus(startFocus, true));
+  }
 }
 
 void openBook();
@@ -346,7 +428,7 @@ onBeforeUnmount(() => {
 <template>
   <main class="reader-shell" :style="readerVars">
     <ReaderTopbar
-      v-model:view-mode="viewMode"
+      :show-focus="showFocus"
       :current-chapter-file="currentChapterFile"
       :book-title="bookTitle"
       :chapters="chapters"
@@ -355,6 +437,7 @@ onBeforeUnmount(() => {
       :sentence-mode="wordMode === 'sentence'"
       :mode-saving="modeSaving"
       :can-edit="Boolean(book?.projectId)"
+      @toggle-focus="toggleShowFocus"
       @update:current-chapter-file="openChapter($event)"
       @back="router.push({ name: 'library' })"
       @toggle-ai="panels.prefs.aiOpen = !panels.prefs.aiOpen"
@@ -395,15 +478,20 @@ onBeforeUnmount(() => {
               :key="chapter.chapter_id"
               ref="flowRef"
               :blocks="blocks"
-              :bilingual="viewMode !== 'original'"
-              :interlinear="viewMode === 'interlinear'"
-              :paged="typography.prefs.paged"
+              :bilingual="false"
+              :interlinear="false"
+              :focus-mode="true"
+              :show-focus="showFocus"
+              :active-focus="readingFocus"
+              :show-translation="translationOpen"
+              :paged="false"
               :layout-key="typographyKey"
               :asset-url="assetUrl"
               :initial-target="chapterTarget"
               :focused-sentence-id="focusedSentence?.id"
               @ask-token="lookupToken"
-              @select-sentence="toggleFocus"
+              @focus-click="onFocusClick"
+              @scroll-focus="onScrollFocus"
               @boundary="goChapter"
               @position="onPosition"
               @selection-menu="lookupSelection"
