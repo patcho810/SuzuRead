@@ -1,6 +1,6 @@
 import type { DropdownOption } from "naive-ui";
 import type { TextRange } from "../../../types/layout";
-import type { Block, Chapter } from "../../../types/srpkg";
+import { isTextBlockType, type Block, type Chapter } from "../../../types/srpkg";
 import type { ContentEdit } from "./contentEdits";
 
 /** Where the user right-clicked in the source column. */
@@ -56,7 +56,22 @@ export function nextAnnotationId(chapter: Chapter, prefix: "note" | "ruby"): str
   return `${prefix}-${max + 1}`;
 }
 
+/** A separator has no sentences; its target carries only the block id. */
+function separatorAt(chapter: Chapter, target: SourceTarget): Block | null {
+  const block = chapter.blocks.find((item) => item.id === target.blockId);
+  return block?.type === "separator" ? block : null;
+}
+
 export function buildSourceMenu(chapter: Chapter, target: SourceTarget): DropdownOption[] {
+  if (separatorAt(chapter, target))
+    return [
+      {
+        type: "group",
+        key: "g-separator",
+        label: "分隔线",
+        children: [{ key: "delete-block", label: "删除分隔线" }],
+      },
+    ];
   const found = locate(chapter, target);
   if (!found) return [];
   const { block, blockIndex, sentenceIndex } = found;
@@ -141,7 +156,7 @@ export function buildSourceMenu(chapter: Chapter, target: SourceTarget): Dropdow
     label: "段落",
     children: [
       ...(sentenceIndex > 0 ? [{ key: "split-block", label: "从本句起另起一段" }] : []),
-      ...(previous && previous.type !== "image"
+      ...(previous && isTextBlockType(previous.type)
         ? [{ key: "merge-prev-block", label: "与上一段合并" }]
         : []),
       { key: "insert-block", label: "在后面插入段落" },
@@ -158,6 +173,11 @@ export function buildSourceMenu(chapter: Chapter, target: SourceTarget): Dropdow
 
 /** Translate a chosen menu key into an edit or a dialog to open. */
 export function menuAction(chapter: Chapter, target: SourceTarget, key: string): MenuAction | null {
+  const separator = separatorAt(chapter, target);
+  if (separator)
+    return key === "delete-block"
+      ? { edit: { kind: "delete-block", blockId: separator.id } }
+      : null;
   const found = locate(chapter, target);
   if (!found) return null;
   const { block, blockIndex, sentenceIndex } = found;

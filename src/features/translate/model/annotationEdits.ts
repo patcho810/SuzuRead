@@ -86,6 +86,13 @@ export function saveRuby(
     if (others.some((item) => item.start < ruby.end && item.end > ruby.start)) {
       throw new Error("特殊注音的选区不能重叠。");
     }
+    const cutsImage = (sentence.inline_images ?? []).some(
+      (image) =>
+        ruby.start < image.end &&
+        image.start < ruby.end &&
+        !(ruby.start <= image.start && image.end <= ruby.end),
+    );
+    if (cutsImage) throw new Error("特殊注音需要完整覆盖行内图片，或避开它。");
     sentence.ruby = [...others, { ...ruby }].sort((a, b) => a.start - b.start);
   });
 }

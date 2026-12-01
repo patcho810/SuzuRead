@@ -11,6 +11,7 @@
 //! 章节 id / 块 id / 句 id / 文件路径 / manifest 的组装统一由 [`assemble`] 完成，
 //! 保证各格式产出的 id 规则一致。当前落地：txt。epub 计划中。
 
+pub mod epub;
 pub mod json;
 pub mod txt;
 
@@ -85,12 +86,14 @@ pub struct RawChapter {
     pub paragraphs: Vec<RawParagraph>,
 }
 
-/// 转换产物：可直接喂给 [`crate::PackageBuilder`] 的 manifest + 章节列表。
+/// 转换产物：可直接喂给 [`crate::PackageBuilder`] 的 manifest + 章节列表 + 资产。
 #[derive(Debug, Clone)]
 pub struct ConvertedPackage {
     pub manifest: Manifest,
     /// `(包内相对路径, 章节)`，路径已登记进 `manifest.chapters[].file`。
     pub chapters: Vec<(String, Chapter)>,
+    /// 包内路径 → 字节；覆盖 [`crate::assets::asset_refs`] 列出的全部引用。
+    pub assets: std::collections::BTreeMap<String, Vec<u8>>,
 }
 
 /// 把一个块的**各源码行**自动分句成句层文本块：token / 译文留空。
@@ -117,6 +120,8 @@ pub(crate) fn text_block(block_id: &str, para: &RawParagraph) -> Option<Block> {
                 indent: line.indent && si == 0,
                 line_start: si == 0,
                 ruby: vec![],
+                marks: vec![],
+                inline_images: vec![],
             });
         }
     }
@@ -194,7 +199,13 @@ pub fn assemble(meta: &Metadata, raw_chapters: Vec<RawChapter>) -> ConvertedPack
         features: Features::default(),
         chapters: chapter_metas,
         extensions: serde_json::Value::Null,
+        writing_mode: None,
+        page_progression: None,
     };
 
-    ConvertedPackage { manifest, chapters }
+    ConvertedPackage {
+        manifest,
+        chapters,
+        assets: Default::default(),
+    }
 }

@@ -6,13 +6,18 @@
 //!
 //! spec 2.0：由段级对齐升为句级对齐（破坏性变更）。历史演进见记忆 [[srpkg-block-model]]。
 
-use crate::layout::{BlockLayout, RubyAnnotation, TextRange};
+use crate::layout::{
+    BlockLayout, InlineImage, InlineMark, PageProgression, RubyAnnotation, TextRange, WritingMode,
+};
 use serde::{Deserialize, Serialize};
 
 /// 当前支持的格式规范版本。
 ///
-/// 2.2：新增可选块排版、特殊注音和注释范围；旧 2.x 包通过字段默认值兼容读取。
-pub const SPEC_VERSION: &str = "2.2";
+/// 2.2：新增可选块排版、特殊注音和注释范围。
+/// 2.3：行内样式 `marks`、行内图片 `inline_images`、块排版缩进/字号/字体/不折行、
+/// `separator` 块、书级 `writing_mode` / `page_progression`。新版本仍可读 2.2 数据；
+/// 不保证旧版本读新包。
+pub const SPEC_VERSION: &str = "2.3";
 
 /// `manifest.json` —— 包元信息。
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -36,6 +41,12 @@ pub struct Manifest {
     /// 作品扩展元数据；AI 术语表独立保存在应用中，不写入作品包。
     #[serde(default)]
     pub extensions: serde_json::Value,
+    /// 原书书写方向，只记录（阅读页始终横排）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub writing_mode: Option<WritingMode>,
+    /// 原书翻页方向，只记录。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_progression: Option<PageProgression>,
 }
 
 /// 包能力标记。
@@ -72,9 +83,8 @@ pub struct Chapter {
 /// 段级内容块 —— 章内内容的顶层单位。
 ///
 /// 文本类块（`paragraph` / `heading` / `note`）带 `sentences`（句数组，句级对齐）；
-/// `image` 块带 `image`。二者互斥：由 `validate` 按 `block_type` 保证「文本块必有
-/// 非空 sentences、图片块必有 image」。可选字段并存而非 tagged enum，理由见
-/// 记忆 [[srpkg-block-model]]。
+/// `image` 块带 `image`；`separator` 块两者都没有。由 `validate` 按 `block_type`
+/// 保证形状（文本块必有非空 sentences、图片块必有 image、分隔线两者皆无）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Block {
     /// 稳定 ID = 跨语言对齐键，章内唯一。
@@ -147,6 +157,12 @@ pub struct Sentence {
     /// Special readings are part of the work, not a reader display mode.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ruby: Vec<RubyAnnotation>,
+    /// Inline styling; one value per character per attribute (see `validate_layout`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub marks: Vec<InlineMark>,
+    /// Inline images shown in place of the text they cover.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inline_images: Vec<InlineImage>,
 }
 
 /// serde 默认值助手：`line_start` 缺省为 `true`（见字段说明）。
@@ -180,6 +196,15 @@ pub enum BlockType {
     Heading,
     Image,
     Note,
+    /// A thematic break (`<hr>`): carries neither sentences nor an image.
+    Separator,
+}
+
+impl BlockType {
+    /// Text blocks carry sentences; image and separator blocks never do.
+    pub fn is_text(self) -> bool {
+        matches!(self, Self::Paragraph | Self::Heading | Self::Note)
+    }
 }
 
 /// 单个词 token。

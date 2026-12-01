@@ -1,9 +1,9 @@
 // 与 crates/srpkg-core/src/manifest.rs 的 serde 结构一一对齐。
 // W1: 手写。计划中的 ts-rs 自动生成在后续接入，替换本文件。
 
-import type { BlockLayout, RubyAnnotation, TextRange } from "./layout";
+import type { BlockLayout, InlineImage, InlineMark, RubyAnnotation, TextRange } from "./layout";
 
-export const SPEC_VERSION = "2.2";
+export const SPEC_VERSION = "2.3";
 
 export interface Manifest {
   spec_version: string;
@@ -18,6 +18,9 @@ export interface Manifest {
   features: Features;
   chapters: ChapterMeta[];
   extensions: unknown;
+  /** Recorded only; the reader always lays text out horizontally. */
+  writing_mode?: "horizontal" | "vertical" | null;
+  page_progression?: "ltr" | "rtl" | null;
 }
 
 export interface Features {
@@ -39,11 +42,16 @@ export interface Chapter {
   blocks: Block[];
 }
 
-export type BlockType = "paragraph" | "heading" | "image" | "note";
+export type BlockType = "paragraph" | "heading" | "image" | "note" | "separator";
+
+/** Text blocks carry sentences; image and separator blocks never do. */
+export function isTextBlockType(type: BlockType): boolean {
+  return type === "paragraph" || type === "heading" || type === "note";
+}
 
 // sentences / image 并存且互斥。文本类块（paragraph/heading/note）带非空
-// sentences；image 块带 image。互斥性由 Rust 侧 validate 的 check_block_shape
-// 保证，前端渲染按 type 分支即可。tagged enum 备选见记忆 srpkg-block-model。
+// sentences；image 块带 image；separator（分隔线）两者都没有。形状由 Rust 侧
+// validate 的 check_block_shape 保证，前端按 type 分支即可。
 export interface Block {
   id: string;
   type: BlockType;
@@ -88,6 +96,10 @@ export interface Sentence {
    */
   line_start: boolean;
   ruby?: RubyAnnotation[];
+  /** Inline styling; one value per character per attribute. */
+  marks?: InlineMark[];
+  /** Inline images displayed in place of the text they cover. */
+  inline_images?: InlineImage[];
 }
 
 /** 图片块载荷。src 为包内相对路径，读取走 Tauri 命令返回字节，前端不直连文件系统。 */

@@ -2,34 +2,17 @@
 import { computed, ref, watch } from "vue";
 import { NButton, NModal, NRadioButton, NRadioGroup, NSelect } from "naive-ui";
 import type { Block } from "../../../types/srpkg";
-import { defaultBlockLayout, type BlockLayout } from "../../../types/layout";
+import type { BlockLayout } from "../../../types/layout";
+import { applyFormatChoice, formatChoice, type FormatChoice } from "../model/blockFormat";
 
 const props = defineProps<{ block: Block | null }>();
 const emit = defineEmits<{ (e: "save", layout: BlockLayout | null): void; (e: "close"): void }>();
 
-type Breaks = "none" | "before" | "after" | "alone";
-const draft = ref<BlockLayout>(defaultBlockLayout());
-const breaks = ref<Breaks>("none");
+const draft = ref<FormatChoice>(formatChoice(null));
 
 watch(
   () => props.block,
-  (block) => {
-    const layout = { ...defaultBlockLayout(), ...block?.layout };
-    draft.value = {
-      align: layout.align,
-      heading_level: layout.heading_level,
-      page_break_before: layout.page_break_before,
-      page_break_after: layout.page_break_after,
-    };
-    breaks.value =
-      layout.page_break_before && layout.page_break_after
-        ? "alone"
-        : layout.page_break_before
-          ? "before"
-          : layout.page_break_after
-            ? "after"
-            : "none";
-  },
+  (block) => (draft.value = formatChoice(block?.layout)),
   { immediate: true },
 );
 
@@ -38,22 +21,12 @@ const headingOptions = [
   ...[1, 2, 3, 4, 5, 6].map((level) => ({ label: `${level} 级`, value: level })),
 ];
 const headingLevel = computed({
-  get: () => draft.value.heading_level ?? 0,
-  set: (value: number) => (draft.value.heading_level = value || null),
+  get: () => draft.value.headingLevel ?? 0,
+  set: (value: number) => (draft.value.headingLevel = value || null),
 });
 
 function save() {
-  const layout: BlockLayout = {
-    ...draft.value,
-    page_break_before: breaks.value === "before" || breaks.value === "alone",
-    page_break_after: breaks.value === "after" || breaks.value === "alone",
-  };
-  const isDefault =
-    layout.align === "start" &&
-    layout.heading_level === null &&
-    !layout.page_break_before &&
-    !layout.page_break_after;
-  emit("save", isDefault ? null : layout);
+  emit("save", applyFormatChoice(props.block?.layout, draft.value));
 }
 </script>
 
@@ -74,7 +47,7 @@ function save() {
       </NRadioGroup>
 
       <label>分页</label>
-      <NRadioGroup v-model:value="breaks" size="small">
+      <NRadioGroup v-model:value="draft.breaks" size="small">
         <NRadioButton value="none">无</NRadioButton>
         <NRadioButton value="before">前面分页</NRadioButton>
         <NRadioButton value="after">后面分页</NRadioButton>

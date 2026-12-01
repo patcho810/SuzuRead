@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// 阅读页右侧面板的布局壳：宽度 + 左缘拖拽条，内容由默认插槽提供（ReaderView 直接放 AiChat）。
+// 阅读页左侧面板的布局壳：宽度 + 右缘拖拽条，内容由默认插槽提供（ReaderView 直接放 AiChat）。
 import { toRef } from "vue";
 import { useReaderPanelResize } from "../composables/useReaderPanelResize";
 import { READER_PANEL_MAX_WIDTH, READER_PANEL_MIN_WIDTH } from "../model/readerPanelSizing";
@@ -41,7 +41,7 @@ const { start, resizeWithKeyboard } = useReaderPanelResize({
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  border-left: 1px solid var(--r-border);
+  border-right: 1px solid var(--r-border);
   background: var(--r-panel-bg);
 }
 .panel-pane {
@@ -52,7 +52,7 @@ const { start, resizeWithKeyboard } = useReaderPanelResize({
 .panel-resizer {
   position: absolute;
   z-index: 3;
-  inset: 0 auto 0 -4px;
+  inset: 0 -4px 0 auto;
   width: 8px;
   cursor: col-resize;
   touch-action: none;

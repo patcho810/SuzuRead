@@ -13,14 +13,13 @@
 //!
 //! 导出命令 `export_project` 在 §4 / 阶段 D 落地，本文件先做存储 + 编辑闭环。
 
-use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
-use srpkg_core::manifest::{BlockType, Chapter, Manifest};
+use srpkg_core::manifest::{Chapter, Manifest};
 use srpkg_core::reader::sanitize_entry_name;
 use srpkg_core::{validate, PackageBuilder, SafeZipReader};
 
@@ -118,6 +117,7 @@ pub async fn save_project_chapter(
 ) -> Result<()> {
     let manifest = read_manifest(&app, &project_id).await?;
     let path = resolve_chapter_path(&app, &project_id, &manifest, &chapter_file)?;
+    let _guard = state.books.lock_project(&project_id).await;
     let old: Chapter = read_json(&path).await?;
     if old.chapter_id != chapter.chapter_id {
         return Err(AppError::Other("章节标识不能修改".into()));
@@ -130,14 +130,13 @@ pub async fn save_project_chapter(
 #[tauri::command]
 pub async fn save_editor_state(
     app: AppHandle,
+    state: State<'_, AppState>,
     project_id: String,
     editor: EditorState,
 ) -> Result<()> {
-    write_json(
-        &project_dir(&app, &project_id)?.join("editor.json"),
-        &editor,
-    )
-    .await
+    let path = project_dir(&app, &project_id)?.join("editor.json");
+    let _guard = state.books.lock_project(&project_id).await;
+    write_json(&path, &editor).await
 }
 // ---- 导出（阶段 D） ---------------------------------------------------------
 
@@ -202,18 +201,8 @@ pub async fn export_project(
         .snapshot_annotations(&project_id, &mut manifest)
         .await?;
     let mut builder = PackageBuilder::new(&manifest)?;
-    let mut assets: BTreeSet<String> = BTreeSet::new();
-    if let Some(cover) = &manifest.cover {
-        assets.insert(cover.clone());
-    }
+    let assets = srpkg_core::assets::asset_refs(&manifest, chapters.iter().map(|(_, c)| c));
     for (file, chapter) in &chapters {
-        for block in &chapter.blocks {
-            if block.block_type == BlockType::Image {
-                if let Some(img) = &block.image {
-                    assets.insert(img.src.clone());
-                }
-            }
-        }
         builder.add_chapter(file, chapter)?;
     }
     for asset in &assets {

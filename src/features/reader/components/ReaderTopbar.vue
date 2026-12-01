@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { keepFocus } from "../../../ui/keepFocus";
 import { computed } from "vue";
 import { ArrowLeft, Bot, MoreHorizontal, Search } from "@lucide/vue";
 import { NButton, NDropdown, NSelect, NTooltip } from "naive-ui";
@@ -43,7 +44,7 @@ const menuOptions = computed<DropdownOption[]>(() => [
 </script>
 
 <template>
-  <header class="reader-topbar">
+  <header class="reader-topbar" @mousedown="keepFocus">
     <div class="reader-title">
       <NTooltip placement="bottom">
         <template #trigger>

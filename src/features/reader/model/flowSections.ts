@@ -17,20 +17,23 @@ export function blockChars(block: Block, bilingual: boolean): number {
     if (bilingual) chars += sentence.translation?.text.length ?? 0;
   }
   if (block.type === "image") chars += 400;
+  if (block.type === "separator") chars += 40;
   return Math.max(1, chars);
 }
 
 /**
  * Split a chapter into sections of roughly `budget` characters.
- * A block that starts its own page always opens a new section, so paged mode
- * never has to break a forced page across two windows.
+ * A block that starts its own page — by its own break-before or the previous block's
+ * break-after — always opens a new section, so a forced page never spans two windows.
  */
 export function splitSections(blocks: Block[], bilingual: boolean, budget: number): FlowSection[] {
   const sections: FlowSection[] = [];
   let current: FlowSection | null = null;
   blocks.forEach((block, index) => {
     const chars = blockChars(block, bilingual);
-    if (!current || current.chars >= budget || block.layout?.page_break_before) {
+    const forcedBreak =
+      block.layout?.page_break_before || blocks[index - 1]?.layout?.page_break_after;
+    if (!current || current.chars >= budget || forcedBreak) {
       current = { start: index, end: index, chars: 0 };
       sections.push(current);
     }

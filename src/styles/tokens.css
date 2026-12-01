@@ -21,6 +21,11 @@
   --font-reader-zh:
     "Source Serif 4", "Noto Serif SC", "Songti SC", "STSong", "SimSun", "Noto Serif CJK JP",
     "Yu Mincho", serif;
+  /* Book font roles (FontRole in srpkg): gothic = sans, mincho = the reader serif, mono. */
+  --font-book-gothic:
+    "Noto Sans CJK JP", "Yu Gothic", "Hiragino Sans", "Noto Sans SC", "Microsoft YaHei UI",
+    sans-serif;
+  --font-book-mono: "Cascadia Mono", "Consolas", "Noto Sans Mono CJK JP", monospace;
   /* Small labels use the UI face; kept as its own token so they can diverge later. */
   --font-label: var(--font-ui);
   --accent: #e96821;

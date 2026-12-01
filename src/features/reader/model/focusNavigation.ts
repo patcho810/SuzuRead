@@ -207,3 +207,26 @@ export function resolveFocusTranslation(
     sentencePosition: null,
   };
 }
+
+export interface EditableSentence {
+  blockId: string;
+  sentence: Sentence;
+}
+
+/**
+ * The sentence whose translation the reader can edit for this focus: the focused sentence,
+ * or the only sentence of a one-sentence block. Multi-sentence blocks and images have none.
+ */
+export function editableSentenceOf(
+  blocks: Block[],
+  focus: ReaderFocus | null,
+): EditableSentence | null {
+  if (!focus) return null;
+  const block = blocks.find((item) => item.id === focus.blockId);
+  if (!block || block.type === "image") return null;
+  if (focus.sentenceId) {
+    const sentence = block.sentences.find((item) => item.id === focus.sentenceId);
+    return sentence ? { blockId: block.id, sentence } : null;
+  }
+  return block.sentences.length === 1 ? { blockId: block.id, sentence: block.sentences[0] } : null;
+}

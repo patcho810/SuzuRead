@@ -20,8 +20,11 @@ pub const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 /// zip 内 entry 数量上限（默认 4096）。
 pub const MAX_ENTRIES: usize = 4096;
 
-/// 压缩比告警阈值（默认 1000）——仅用于日志 / 审计，不作硬失败。
-pub const MAX_COMPRESSION_RATIO: u64 = 1000;
+/// Inline marks per sentence; editing operations that would exceed it are refused.
+pub const MAX_MARKS_PER_SENTENCE: usize = 256;
+
+/// Inline images per sentence.
+pub const MAX_INLINE_IMAGES_PER_SENTENCE: usize = 256;
 
 /// 一次读取的资源预算，调用方可覆盖默认值。
 #[derive(Debug, Clone, Copy)]

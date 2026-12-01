@@ -42,4 +42,12 @@ pub enum Error {
     /// 外部格式（txt 等）转换为 `.srpkg` 时的输入错误（空内容 / 非法正则等）。
     #[error("convert error: {0}")]
     Convert(String),
+
+    /// EPUB 结构错误（缺 container.xml、包文档指向包外、XML 损坏等）。
+    #[error("invalid EPUB: {0}")]
+    Epub(String),
+
+    /// 受 DRM 保护的电子书：正文或图片被加密（字体混淆不算）。
+    #[error("book is DRM-protected: {0}")]
+    Drm(String),
 }

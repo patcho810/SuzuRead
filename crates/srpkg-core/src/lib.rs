@@ -5,6 +5,7 @@
 //!
 //! W2: 格式结构 + SafeZipReader + writer + validate 落地。
 
+pub mod assets;
 pub mod error;
 pub mod ingest;
 pub mod layout;
@@ -15,6 +16,7 @@ pub mod segment;
 pub mod validate;
 mod validate_layout;
 pub mod writer;
+pub mod zip_safe;
 
 pub use error::{Error, Result};
 pub use reader::SafeZipReader;

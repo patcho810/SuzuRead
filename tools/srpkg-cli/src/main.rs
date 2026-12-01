@@ -19,7 +19,7 @@ use std::process::ExitCode;
 
 use anyhow::{bail, Context};
 use srpkg_core::ingest::{self, json, txt, Metadata};
-use srpkg_core::manifest::{BlockType, Manifest};
+use srpkg_core::manifest::Manifest;
 use srpkg_core::{validate, PackageBuilder, SafeZipReader};
 
 fn main() -> ExitCode {
@@ -176,14 +176,8 @@ fn pack_dir(input: &Path) -> anyhow::Result<Vec<u8>> {
         let chapter = json::load_chapter(&raw)
             .with_context(|| format!("`{}` is not a valid chapter", ch_path.display()))?;
 
-        // 收集图片块引用的资产。校验交给 full_check（src 安全性等），这里只管收集。
-        for block in &chapter.blocks {
-            if block.block_type == BlockType::Image {
-                if let Some(img) = &block.image {
-                    assets.insert(img.src.clone());
-                }
-            }
-        }
+        // 收集本章引用的资产（图片块 + 行内图片）。校验交给 full_check，这里只管收集。
+        assets.extend(srpkg_core::assets::chapter_refs(&chapter).cloned());
 
         builder.add_chapter(&chapter_meta.file, &chapter)?;
     }

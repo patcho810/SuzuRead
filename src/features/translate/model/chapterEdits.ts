@@ -14,6 +14,15 @@
 
 import { toRaw } from "vue";
 import { shiftRange, shiftedRuby, textChange } from "../../book-layout/model/annotations";
+import {
+  joinInline,
+  mapImages,
+  mapMarks,
+  setInline,
+  splitInline,
+} from "../../book-layout/model/inlineMarks";
+import { defaultBlockLayout } from "../../../types/layout";
+import { isTextBlockType } from "../../../types/srpkg";
 import type { Block, BlockType, Chapter, Sentence, Translation } from "../../../types/srpkg";
 import {
   defaultSentenceEditState,
@@ -84,8 +93,9 @@ function sentenceIndex(block: Block, sentenceId: string): number {
   return idx;
 }
 
+/** Only paragraph / heading / note blocks hold sentences; images and separators never do. */
 function isTextBlock(block: Block): boolean {
-  return block.type !== "image";
+  return isTextBlockType(block.type);
 }
 
 /** 稀疏写入句编辑态：合并 patch，落回全默认则删 key（保持 sidecar 精简）。 */
@@ -138,6 +148,11 @@ export function editSentenceText(
 
   const change = textChange(sentence.text, newText);
   sentence.ruby = shiftedRuby(sentence, newText);
+  setInline(
+    sentence,
+    mapMarks(sentence.marks ?? [], change),
+    mapImages(sentence.inline_images ?? [], change),
+  );
   for (const note of block.notes) {
     note.ranges = note.ranges?.map((range) =>
       range.sentence_id === sentenceId ? shiftRange(range, change) : range,
@@ -204,6 +219,7 @@ export function splitSentence(
     throw new Error("拆分位置穿过特殊注音，请先调整注音范围。");
   }
   const originalRuby = sentence.ruby ?? [];
+  const inline = splitInline(sentence, offsetUtf16);
 
   // 前半句：保留原 id + 原译文（置 stale），tokens 清空。
   sentence.text = firstText;
@@ -227,6 +243,8 @@ export function splitSentence(
       })),
   };
   sentence.ruby = originalRuby.filter((ruby) => ruby.end <= offsetUtf16);
+  setInline(sentence, inline.first.marks, inline.first.images);
+  setInline(fragment, inline.second.marks, inline.second.images);
   for (const note of block.notes) {
     note.ranges = note.ranges?.flatMap((range) => {
       if (range.sentence_id !== sentenceId) return [range];
@@ -289,6 +307,8 @@ export function mergeSentences(
   }
 
   const offset = first.text.length;
+  const joined = joinInline([first, second]);
+  setInline(first, joined.marks, joined.images);
   first.ruby = [
     ...(first.ruby ?? []),
     ...(second.ruby ?? []).map((ruby) => ({
@@ -500,7 +520,11 @@ export function mergeBlocks(
       after: second.source_spacing?.after ?? "",
     };
   }
-  if (first.layout) first.layout.page_break_after = second.layout?.page_break_after ?? false;
+  // The merged block keeps the first block's layout (as word processors do) and the
+  // second block's page break after.
+  const breakAfter = second.layout?.page_break_after ?? false;
+  if (first.layout) first.layout.page_break_after = breakAfter;
+  else if (breakAfter) first.layout = { ...defaultBlockLayout(), page_break_after: true };
   next.chapter.blocks.splice(secondIdx, 1);
   recordDeleted(next.editor, secondBlockId);
   return next;
@@ -516,7 +540,8 @@ export function insertBlock(
   afterBlockId: string | null,
   blockType: BlockType = "paragraph",
 ): EditResult {
-  if (blockType === "image") throw new Error("insertBlock does not support image blocks (MVP)");
+  if (!isTextBlockType(blockType))
+    throw new Error(`insertBlock only creates text blocks, not ${blockType}`);
   const next = cloneState(chapter, editor);
 
   const at =
@@ -569,11 +594,11 @@ export function setBlockType(
   blockId: string,
   blockType: BlockType,
 ): EditResult {
-  if (blockType === "image")
-    throw new Error("setBlockType cannot turn a block into an image (MVP)");
+  if (!isTextBlockType(blockType))
+    throw new Error(`setBlockType only switches between text block types, not to ${blockType}`);
   const next = cloneState(chapter, editor);
   const block = findBlock(next.chapter, blockId);
-  if (!isTextBlock(block)) throw new Error(`cannot retype image block ${blockId}`);
+  if (!isTextBlock(block)) throw new Error(`cannot retype ${block.type} block ${blockId}`);
   block.type = blockType;
   if (block.layout && blockType !== "heading") block.layout.heading_level = null;
   return next;

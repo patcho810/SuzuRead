@@ -5,6 +5,7 @@ import type { Block, BlockType, Chapter, Sentence } from "../../../types/srpkg";
 import type { EditorState } from "../../../types/editor";
 import { defaultBlockLayout } from "../../../types/layout";
 import { sourceLines } from "../../book-layout/model/sourceLines";
+import { inlineAfterTextChange, joinInline, setInline } from "../../book-layout/model/inlineMarks";
 import type { EditResult } from "./chapterEdits";
 
 /** One line of the original text: the sentences shown together on that line. */
@@ -85,6 +86,15 @@ export function applyLineActions(
           translator: translated.translation!.translator,
         }
       : null;
+    // Marks and inline images of the whole line follow the rewrite (e.g. Markdown marks removed).
+    const joined = joinInline(line);
+    const inline = inlineAfterTextChange(
+      joined.marks,
+      joined.images,
+      line.map((sentence) => sentence.text).join(""),
+      text,
+    );
+    setInline(first, inline.marks, inline.images);
     first.text = text;
     first.tokens = [];
     next.editor.sentences[first.id] = { textModified: true, tokensStale: true };

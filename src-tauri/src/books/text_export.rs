@@ -83,6 +83,10 @@ pub fn chapter_text(chapter: &Chapter, title: &str, format: TextFormat, bilingua
         } else if block_index > 0 {
             output.push_str("\n\n");
         }
+        if block.block_type == srpkg_core::manifest::BlockType::Separator {
+            output.push_str(if markdown { "---" } else { "* * *" });
+            continue;
+        }
         let mut markers: HashMap<&str, Vec<(u32, usize)>> = HashMap::new();
         let mut ordered_notes: Vec<_> = block.notes.iter().collect();
         ordered_notes.sort_by_key(|note| {

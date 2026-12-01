@@ -3,7 +3,7 @@ import { inject, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { Block, Sentence } from "../../../../types/srpkg";
 import type { TextRange } from "../../../../types/layout";
 import type { NumberedNote } from "../../../book-layout/model/annotations";
-import { selectedSourceRanges } from "../../../book-layout/dom/selection";
+import { leafStart, selectedSourceRanges, sourceLeaf } from "../../../book-layout/dom/selection";
 import AuthoredSentence from "../../../book-layout/components/AuthoredSentence.vue";
 import type { SourceTarget } from "../../model/sourceMenu";
 import { canvasKey } from "./canvasContext";
@@ -93,9 +93,11 @@ function caretOffset(x: number, y: number): number | null {
   const range = position ? null : document.caretRangeFromPoint?.(x, y);
   const node = position?.offsetNode ?? range?.startContainer ?? null;
   const offset = position?.offset ?? range?.startOffset ?? 0;
-  const leaf = node?.parentElement?.closest<HTMLElement>("[data-source-start]");
+  const leaf = sourceLeaf(node);
   if (!leaf || leaf.dataset.sentenceId !== props.sentence.id) return null;
-  return Number(leaf.dataset.sourceStart) + offset;
+  // An inline image is one unit: a click on it addresses its start, never its inside.
+  if (leaf.dataset.imageStart !== undefined) return leafStart(leaf);
+  return leafStart(leaf) + offset;
 }
 
 function onMenu(event: MouseEvent) {

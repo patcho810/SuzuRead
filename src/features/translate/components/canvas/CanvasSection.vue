@@ -97,6 +97,21 @@ function hints(block: Block, offset: number): string[] {
         <div v-if="block.type === 'image'" class="tc-image">
           {{ block.image?.alt || block.image?.caption || "插图" }}
         </div>
+        <div
+          v-else-if="block.type === 'separator'"
+          class="tc-separator"
+          title="右键可删除分隔线"
+          @contextmenu.prevent="
+            emit(
+              'menu',
+              { blockId: block.id, sentenceId: '', offset: null, ranges: [] },
+              $event.clientX,
+              $event.clientY,
+            )
+          "
+        >
+          <span>分隔线</span>
+        </div>
         <SentenceRow
           v-for="(sentence, sentenceIndex) in block.sentences"
           v-else
@@ -152,5 +167,19 @@ function hints(block: Block, offset: number): string[] {
   background: var(--r-panel-bg);
   font-size: 13px;
   text-align: center;
+}
+.tc-separator {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 24px;
+  color: var(--r-text-faint);
+  font-size: 12px;
+}
+.tc-separator::before,
+.tc-separator::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--r-border);
 }
 </style>

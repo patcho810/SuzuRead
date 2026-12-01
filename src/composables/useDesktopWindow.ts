@@ -1,6 +1,7 @@
 import { onBeforeUnmount, onMounted, ref } from "vue";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { createWindowControls, type WindowControlTarget } from "../ui/windowControls";
+import { runCloseGuards } from "./closeGuards";
 
 const browserFallback: WindowControlTarget = {
   minimize: async () => undefined,
@@ -18,6 +19,7 @@ export function useDesktopWindow() {
   const controls = createWindowControls(nativeWindow ?? browserFallback);
   const isMaximized = ref(false);
   let unlistenResize: (() => void) | null = null;
+  let unlistenClose: (() => void) | null = null;
 
   async function refreshMaximizedState() {
     try {
@@ -57,12 +59,19 @@ export function useDesktopWindow() {
     try {
       // 系统快捷键和任务栏操作不会经过网页按钮，必须监听原生 resize 才能同步图标。
       unlistenResize = await nativeWindow.onResized(refreshMaximizedState);
+      // 标题栏按钮与系统关闭都会发出关闭请求：先让页面保存，再决定是否真的关闭。
+      unlistenClose = await nativeWindow.onCloseRequested(async (event) => {
+        if (!(await runCloseGuards())) event.preventDefault();
+      });
     } catch {
       /* 窗口可能正在关闭；无需让外壳因监听失败而中断。 */
     }
   });
 
-  onBeforeUnmount(() => unlistenResize?.());
+  onBeforeUnmount(() => {
+    unlistenResize?.();
+    unlistenClose?.();
+  });
 
   return { isMaximized, minimize, toggleMaximize, close };
 }

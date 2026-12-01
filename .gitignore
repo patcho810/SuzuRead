@@ -20,22 +20,12 @@ __pycache__/
 !LICENSE*
 !COPYING*
 !NOTICE*
-!CLAUDE.md
 
-# Local tests, fixtures and reports
-*.test.*
-*.spec.*
-tests.rs
-test_support.rs
-test_server.rs
-tests/
-__tests__/
-__snapshots__/
-fixtures/
+# Local sample books and test reports (tests themselves are tracked)
 /samples/
 /cli_test/
-/vitest.config.*
-/playwright.config.*
+# Stale local test mirror; the live tests sit next to the code
+/tests/
 test-results/
 playwright-report/
 coverage/

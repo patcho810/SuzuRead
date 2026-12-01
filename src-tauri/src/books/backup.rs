@@ -33,11 +33,7 @@ impl BookStore {
         for meta in &manifest.chapters {
             sanitize_entry_name(&meta.file)?;
             let chapter: Chapter = read_json(&dir.join(&meta.file)).await?;
-            for block in &chapter.blocks {
-                if let Some(image) = &block.image {
-                    assets.insert(image.src.clone());
-                }
-            }
+            assets.extend(srpkg_core::assets::chapter_refs(&chapter).cloned());
             builder.add_chapter(&meta.file, &chapter)?;
         }
         for asset in assets {

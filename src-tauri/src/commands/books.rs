@@ -1,5 +1,5 @@
 use crate::{
-    books::{BookRecord, ImportOptions, ImportPreview, ImportedBook, WordMode},
+    books::{BookRecord, ImportOptions, ImportPreview, ImportedBook, TranslationWrite, WordMode},
     error::{AppError, Result},
     state::AppState,
 };
@@ -86,4 +86,18 @@ pub async fn set_book_word_mode(
     mode: WordMode,
 ) -> Result<()> {
     state.books.set_word_mode(&book_id, mode).await
+}
+
+/// Sentence-level translation writes from the reading page; returns the applied sentence ids.
+#[tauri::command]
+pub async fn apply_translations(
+    state: State<'_, AppState>,
+    book_id: String,
+    chapter_file: String,
+    items: Vec<TranslationWrite>,
+) -> Result<Vec<String>> {
+    state
+        .books
+        .apply_translations(&book_id, &chapter_file, &items)
+        .await
 }

@@ -1,13 +1,14 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, toRef } from "vue";
-import { useRoute, useRouter } from "vue-router";
-import { NEmpty, NSpin, NDrawer, NDrawerContent, useMessage } from "naive-ui";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, toRef, watch } from "vue";
+import { onBeforeRouteLeave, useRoute, useRouter } from "vue-router";
+import { NEmpty, NSpin, NDrawer, NDrawerContent, useDialog, useMessage } from "naive-ui";
 import DictionaryPanel from "../components/DictionaryPanel.vue";
 import { getBook, setBookWordMode, type BookRecord, type WordMode } from "../../../api/books";
 import ReaderTopbar from "../components/ReaderTopbar.vue";
 import BookFlow from "../components/BookFlow.vue";
 import type { FlowTarget } from "../model/flowSections";
 import {
+  editableSentenceOf,
   focusOnClick,
   focusedSentenceOf,
   initialFocus,
@@ -17,6 +18,9 @@ import {
 } from "../model/focusNavigation";
 import { srpkgAssetUrl } from "../../../api/asset";
 import AiPanel from "../components/AiPanel.vue";
+import FocusNoteBody from "../components/FocusNoteBody.vue";
+import { useTranslationEditing } from "../composables/useTranslationEditing";
+import { useCloseGuard } from "../../../composables/closeGuards";
 import WordLookupPopover from "../components/WordLookupPopover.vue";
 import AiChat from "../../assistant/components/AiChat.vue";
 import { useChapter } from "../composables/useChapter";
@@ -24,6 +28,7 @@ import { useAssistantConversation } from "../../assistant/composables/useAssista
 import { toSentenceRef } from "../../assistant/model/chatRequest";
 import { useDictionaryLookup } from "../composables/useDictionaryLookup";
 import { useRuntimeTokenization } from "../composables/useRuntimeTokenization";
+import { withoutTokens } from "../model/withoutTokens";
 import { useReadingProgress } from "../composables/useReadingProgress";
 import { useReadingTypographyStore } from "../../../stores/readingTypography";
 import { useReaderPanelsStore } from "../stores/readerPanels";
@@ -44,6 +49,7 @@ import { useGlossaries } from "../../glossaries/useGlossaries";
 // 路由按 fullPath 重新挂载，本组件一次挂载只对应一本书。
 const props = defineProps<{ libraryId: string }>();
 const message = useMessage();
+const dialog = useDialog();
 const router = useRouter();
 const route = useRoute();
 /** 是否显示焦点高亮（隐藏时焦点状态仍持续维护用于滑屏，但不显示高亮，译文改由鼠标点击查看）。 */
@@ -103,15 +109,114 @@ const runtimeTokenization = useRuntimeTokenization(manifest, chapter, wordMode);
  * reader a new array once tokens are ready so the text is re-rendered clickable.
  */
 const blocks = computed(() => {
-  if (wordMode.value === "sentence")
-    return chapterBlocks.value.map((block) => ({
-      ...block,
-      sentences: block.sentences.map((sentence) => ({ ...sentence, tokens: [] })),
-    }));
+  if (wordMode.value === "sentence") return chapterBlocks.value.map(withoutTokens);
   void runtimeTokenization.status.value;
   return [...chapterBlocks.value];
 });
 const allSentences = computed(() => blocks.value.flatMap((block) => block.sentences));
+
+// ---- 译文编辑：页边 / 底部译文框就地编辑，草稿绑定在自己的那一句上 ----
+const editableTarget = computed(() =>
+  book.value?.projectId ? editableSentenceOf(blocks.value, readingFocus.value) : null,
+);
+const editing = useTranslationEditing({
+  bookId: () => props.libraryId,
+  applyLocal: (target, text) => {
+    if (target.chapterFile !== currentChapterFile.value) return;
+    const sentence = chapter.value?.blocks
+      .find((block) => block.id === target.blockId)
+      ?.sentences.find((item) => item.id === target.sentenceId);
+    if (sentence) sentence.translation = text.trim() ? { text, translator: "human" } : null;
+  },
+  onError: (msg) => message.error(msg),
+});
+/** The draft is shown only on the sentence it belongs to. */
+const noteDraft = computed(() => {
+  const draft = editing.draft.value;
+  const target = editableTarget.value;
+  if (!draft || !target || draft.chapterFile !== currentChapterFile.value) return null;
+  return draft.sentenceId === target.sentence.id ? { key: draft.key, text: draft.text } : null;
+});
+const noteHint = computed(() => {
+  const block = blocks.value.find((item) => item.id === readingFocus.value?.blockId);
+  if (!book.value?.projectId || !block || block.type === "image" || editableTarget.value)
+    return null;
+  return showFocus.value ? "点选其中一句即可编辑译文" : "显示焦点后可逐句编辑译文";
+});
+
+function startEditing() {
+  const target = editableTarget.value;
+  if (!target) return;
+  editing.start(
+    {
+      chapterFile: currentChapterFile.value,
+      blockId: target.blockId,
+      sentenceId: target.sentence.id,
+    },
+    target.sentence.translation?.text ?? "",
+  );
+}
+
+/** Enter commits and moves on to the next sentence; blur only commits. */
+function commitNote(key: number, next: boolean) {
+  const draft = editing.draft.value;
+  if (!draft || draft.key !== key) return;
+  editing.commit(key);
+  if (!next || draft.chapterFile !== currentChapterFile.value) return;
+  const from = { blockId: draft.blockId, sentenceId: draft.sentenceId };
+  const following = stepFocusSentence(blocks.value, from, 1);
+  if (!following || following.sentenceId === draft.sentenceId) return;
+  applyFocus(following, { keepTranslation: true });
+  translationOpen.value = true;
+  startEditing();
+}
+
+// Whatever moves the note away from the draft's sentence (focus, scroll, chapter, closing the
+// note) first commits the draft to its own sentence.
+watch([() => editableTarget.value?.sentence.id, currentChapterFile, translationOpen], () => {
+  const draft = editing.draft.value;
+  if (!draft) return;
+  if (
+    !translationOpen.value ||
+    draft.chapterFile !== currentChapterFile.value ||
+    draft.sentenceId !== editableTarget.value?.sentence.id
+  )
+    editing.commit();
+});
+
+/**
+ * Before this chapter or page goes away: save every edit, or let the reader choose between
+ * staying to retry and going on without the failed edits. Editing stays paused when the reader
+ * goes on — the router may still be loading the next page — and resumes only when they stay;
+ * whoever goes on releases it once the move is done or has failed.
+ */
+async function handOff(goLabel: string): Promise<boolean> {
+  if (await editing.settle()) return true;
+  const go = await new Promise<boolean>((resolve) => {
+    dialog.warning({
+      title: "译文未能保存",
+      content: `有译文修改还没有保存成功。留在这里，下次${goLabel}时会再试一次；继续会丢失这些修改。`,
+      positiveText: "留在这里",
+      negativeText: `放弃修改并${goLabel}`,
+      onPositiveClick: () => resolve(false),
+      onNegativeClick: () => resolve(true),
+      onClose: () => resolve(false),
+      onMaskClick: () => resolve(false),
+      onEsc: () => resolve(false),
+    });
+  });
+  if (go) editing.discardFailed();
+  else editing.release();
+  return go;
+}
+
+onBeforeRouteLeave(() => handOff("离开"));
+// A navigation that still fails after the guard let it through must not leave editing paused.
+const stopAfterEach = router.afterEach((_to, _from, failure) => {
+  if (failure) editing.release();
+});
+onBeforeUnmount(stopAfterEach);
+useCloseGuard(() => handOff("关闭"));
 
 const chatContext = computed<ChatContext | null>(() => {
   const current = manifest.value;
@@ -310,23 +415,32 @@ function askAiAboutToken() {
     );
 }
 
-function openChapter(file: string, target: FlowTarget = "start") {
-  if (chapterLoading.value || file === currentChapterFile.value) return;
-  void progress.saveNow();
-  nextChapterTarget = target;
-  void loadChapterFile(file);
+let switchingChapter = false;
+async function openChapter(file: string, target: FlowTarget = "start") {
+  if (switchingChapter || chapterLoading.value || file === currentChapterFile.value) return;
+  switchingChapter = true;
+  try {
+    // The chapter on screen goes away: its edits must be on disk before another is read.
+    if (!(await handOff("切换章节"))) return;
+    void progress.saveNow();
+    nextChapterTarget = target;
+    await loadChapterFile(file);
+  } finally {
+    editing.release();
+    switchingChapter = false;
+  }
 }
 
 function goChapter(delta: number) {
   const next = chapters.value[chapterIndex.value + delta];
-  if (next) openChapter(next.file, delta < 0 ? "end" : "start");
+  if (next) void openChapter(next.file, delta < 0 ? "end" : "start");
 }
 
 function navigateSearch(match: BookSearchMatch) {
   drawer.value = null;
   if (match.chapterFile === currentChapterFile.value) {
     applyFocus(initialFocus(blocks.value, match), { center: true, instant: true });
-  } else openChapter(match.chapterFile, match);
+  } else void openChapter(match.chapterFile, match);
 }
 
 function onPosition(location: TextLocation, ratio: number) {
@@ -459,6 +573,27 @@ onBeforeUnmount(() => {
         :class="{ 'reader-grid--solo': !panels.prefs.aiOpen }"
         :style="readerLayout"
       >
+        <AiPanel
+          v-if="panels.prefs.aiOpen"
+          :width="panels.prefs.aiWidth"
+          @update:width="panels.setAiWidth"
+        >
+          <AiChat
+            :messages="conversation.messages.value"
+            :availability="conversation.availability.value"
+            :busy="conversation.busy.value"
+            :can-ask="conversation.canAsk.value"
+            :focus="focusRef"
+            @ask="conversation.askQuestion"
+            @ask-focus="conversation.askFocus"
+            @clear-focus="focusedSentence = null"
+            @stop="conversation.stop"
+            @retry="conversation.retry"
+            @clear="conversation.clear"
+            @close="panels.prefs.aiOpen = false"
+            @open-settings="openAiSettings"
+          />
+        </AiPanel>
         <article class="reader-pane">
           <div
             v-if="runtimeTokenization.status.value === 'missing_dictionary'"
@@ -495,31 +630,23 @@ onBeforeUnmount(() => {
               @boundary="goChapter"
               @position="onPosition"
               @selection-menu="lookupSelection"
-            />
+            >
+              <template #note="{ translation }">
+                <FocusNoteBody
+                  v-if="translation"
+                  :translation="translation"
+                  :editable="Boolean(editableTarget)"
+                  :draft="noteDraft"
+                  :hint="noteHint"
+                  @start="startEditing"
+                  @input="editing.input"
+                  @commit="commitNote"
+                  @cancel="editing.cancel"
+                />
+              </template>
+            </BookFlow>
           </div>
         </article>
-
-        <AiPanel
-          v-if="panels.prefs.aiOpen"
-          :width="panels.prefs.aiWidth"
-          @update:width="panels.setAiWidth"
-        >
-          <AiChat
-            :messages="conversation.messages.value"
-            :availability="conversation.availability.value"
-            :busy="conversation.busy.value"
-            :can-ask="conversation.canAsk.value"
-            :focus="focusRef"
-            @ask="conversation.askQuestion"
-            @ask-focus="conversation.askFocus"
-            @clear-focus="focusedSentence = null"
-            @stop="conversation.stop"
-            @retry="conversation.retry"
-            @clear="conversation.clear"
-            @close="panels.prefs.aiOpen = false"
-            @open-settings="openAiSettings"
-          />
-        </AiPanel>
       </section>
     </NSpin>
 
@@ -587,7 +714,7 @@ onBeforeUnmount(() => {
   position: relative;
   height: 100%;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) var(--reader-panel-width, 360px);
+  grid-template-columns: var(--reader-panel-width, 360px) minmax(0, 1fr);
 }
 .reader-grid--solo {
   grid-template-columns: minmax(0, 1fr);
@@ -632,7 +759,7 @@ onBeforeUnmount(() => {
   .reader-grid :deep(.ai-panel) {
     position: absolute;
     z-index: 5;
-    inset: 0 0 0 auto;
+    inset: 0 auto 0 0;
     width: min(var(--reader-panel-width), 48vw);
     box-shadow: var(--shadow-md);
   }

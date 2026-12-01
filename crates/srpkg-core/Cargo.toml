@@ -11,3 +11,5 @@ zip = { workspace = true }
 thiserror = { workspace = true }
 sha2 = { workspace = true }
 regex = { workspace = true }
+quick-xml = { workspace = true }
+percent-encoding = { workspace = true }

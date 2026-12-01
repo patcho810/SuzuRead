@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { PackageRecord } from "./package";
+import type { Translation } from "../types/srpkg";
 export type WordMode = "auto" | "sentence";
 export interface BookRecord extends PackageRecord {
   bookId: string;
@@ -48,3 +49,21 @@ export const cancelBookImport = (importId: string): Promise<void> =>
   invoke("cancel_book_import", { importId });
 export const setBookWordMode = (bookId: string, mode: WordMode): Promise<void> =>
   invoke("set_book_word_mode", { bookId, mode });
+
+/** One sentence-level translation write from the reading page (Rust `TranslationWrite`). */
+export interface TranslationWrite {
+  sentenceId: string;
+  /** Blank text removes the translation. */
+  text: string;
+  translator: Translation["translator"];
+  /** Skip sentences that already have a translation. */
+  onlyIfEmpty?: boolean;
+  /** Write only while the current translation equals this ("" = none). */
+  expected?: string;
+}
+/** Returns the ids that now hold the requested text. */
+export const applyTranslations = (
+  bookId: string,
+  chapterFile: string,
+  items: TranslationWrite[],
+): Promise<string[]> => invoke("apply_translations", { bookId, chapterFile, items });

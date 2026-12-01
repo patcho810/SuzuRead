@@ -2,6 +2,7 @@
 mod backup;
 mod snapshot;
 pub mod text_export;
+mod translations;
 use crate::{
     db::{
         packages::{self, PackageRecord},
@@ -22,9 +23,11 @@ use srpkg_core::{
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     path::{Path, PathBuf},
+    sync::Arc,
     time::{Duration, Instant},
 };
 use tokio::sync::Mutex;
+pub use translations::TranslationWrite;
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -99,6 +102,8 @@ pub struct BookStore {
     pool: SqlitePool,
     operation: Mutex<()>,
     pending: Mutex<HashMap<String, Draft>>,
+    /// One write lock per project: every writer of chapter files and `editor.json` holds it.
+    project_locks: std::sync::Mutex<HashMap<String, Arc<Mutex<()>>>>,
 }
 impl BookStore {
     pub fn new(root: &Path, pool: SqlitePool) -> Self {
@@ -107,7 +112,19 @@ impl BookStore {
             pool,
             operation: Mutex::new(()),
             pending: Mutex::new(HashMap::new()),
+            project_locks: std::sync::Mutex::new(HashMap::new()),
         }
+    }
+    /// Serializes writes to one project's content files (reader and translate page alike).
+    pub async fn lock_project(&self, project_id: &str) -> tokio::sync::OwnedMutexGuard<()> {
+        let lock = self
+            .project_locks
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .entry(project_id.to_owned())
+            .or_default()
+            .clone();
+        lock.lock_owned().await
     }
     pub fn project_dir(&self, id: &str) -> Result<PathBuf> {
         uuid::Uuid::parse_str(id).map_err(|_| AppError::Other("无效的书籍工程标识".into()))?;
@@ -555,19 +572,11 @@ fn draft_package(bytes: Vec<u8>) -> Result<Draft> {
     validate::full_check(&mut reader)?;
     let manifest = reader.manifest().clone();
     let mut chapters = Vec::new();
-    let mut names = BTreeSet::new();
-    if let Some(cover) = &manifest.cover {
-        names.insert(cover.clone());
-    }
     for meta in &manifest.chapters {
         let chapter: Chapter = serde_json::from_slice(&reader.read_chapter_raw(&meta.file)?)?;
-        for block in &chapter.blocks {
-            if let Some(image) = &block.image {
-                names.insert(image.src.clone());
-            }
-        }
         chapters.push((meta.file.clone(), chapter));
     }
+    let names = srpkg_core::assets::asset_refs(&manifest, chapters.iter().map(|(_, c)| c));
     let mut assets = BTreeMap::new();
     for name in names {
         let bytes = reader
@@ -621,11 +630,9 @@ fn normalize_paths(draft: &mut Draft) -> Vec<(String, String)> {
         }
     }
     for (_, chapter) in &mut draft.chapters {
-        for block in &mut chapter.blocks {
-            if let Some(image) = &mut block.image {
-                if let Some(name) = names.get(&image.src) {
-                    image.src = name.clone();
-                }
+        for src in srpkg_core::assets::chapter_refs_mut(chapter) {
+            if let Some(name) = names.get(src) {
+                *src = name.clone();
             }
         }
     }

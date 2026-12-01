@@ -147,7 +147,20 @@ const book = (index: number, title: string, author: string, opened: string | nul
   sourceFormat: index % 2 ? "txt" : "srpkg",
 });
 
+// The hand-written spec 2.3 sample (samples/format-showcase, gitignored). Absent → no extra book.
+const showcaseFiles = import.meta.glob("../../samples/format-showcase/**/*.json", {
+  eager: true,
+  import: "default",
+}) as Record<string, unknown>;
+const SHOWCASE_DIR = "../../samples/format-showcase/";
+const showcaseManifest = showcaseFiles[`${SHOWCASE_DIR}manifest.json`] as typeof manifest | undefined;
+const showcaseChapter = (file: unknown) => showcaseFiles[`${SHOWCASE_DIR}${file as string}`];
+const isShowcase = (id: unknown) => id === "showcase" && showcaseManifest !== undefined;
+
 const books = [
+  ...(showcaseManifest
+    ? [{ ...book(0, showcaseManifest.title, "SuzuRead", "2026-11-29T10:00:00Z"), library_id: "showcase", bookId: "showcase", projectId: "showcase" }]
+    : []),
   book(1, "丘の図書館", "鈴原 しおり", "2026-11-21T10:00:00Z"),
   book(2, "ネバーランドの地図", "朝倉 ゆい", "2026-11-19T10:00:00Z"),
   book(3, "彼女と夏の終わりのとても長い長い題名の物語", "三好 渚", "2026-11-12T10:00:00Z"),
@@ -266,10 +279,11 @@ const handlers: Record<string, (args: Args) => unknown> = {
   list_books: () => books,
   get_book: ({ bookId }) => books.find((b) => b.bookId === bookId) ?? books[0],
   book_for_project: ({ projectId }) => books.find((b) => b.projectId === projectId) ?? books[0],
-  open_package: () => manifest,
-  load_chapter: ({ chapterFile }) => chapters[chapterFile as string],
-  load_project: () => ({
-    manifest,
+  open_package: ({ libraryId }) => (isShowcase(libraryId) ? showcaseManifest : manifest),
+  load_chapter: ({ libraryId, chapterFile }) =>
+    isShowcase(libraryId) ? showcaseChapter(chapterFile) : chapters[chapterFile as string],
+  load_project: ({ projectId }) => ({
+    manifest: isShowcase(projectId) ? showcaseManifest : manifest,
     editor: {
       version: 1,
       txtSource: "preview.txt",
@@ -279,9 +293,28 @@ const handlers: Record<string, (args: Args) => unknown> = {
       deletedIds: [],
     },
   }),
-  load_project_chapter: ({ chapterFile }) => chapters[chapterFile as string],
+  load_project_chapter: ({ projectId, chapterFile }) =>
+    isShowcase(projectId) ? showcaseChapter(chapterFile) : chapters[chapterFile as string],
   save_project_chapter: () => [],
   save_editor_state: () => null,
+  // Reader translation edits: applied to the in-memory chapters and recorded for scenario checks.
+  apply_translations: ({ chapterFile, items }) => {
+    const preview = window as unknown as { __previewWrites?: unknown[]; __failWrites?: boolean };
+    if (preview.__failWrites) throw new Error("模拟写入失败");
+    const writes = (preview.__previewWrites ??= []);
+    const chapter = chapters[chapterFile as string];
+    const applied: string[] = [];
+    for (const item of items as { sentenceId: string; text: string; translator: string }[]) {
+      writes.push({ chapterFile, ...item });
+      const sentence = chapter?.blocks
+        .flatMap((block) => (block as { sentences: { id: string; translation: unknown }[] }).sentences)
+        .find((s) => s.id === item.sentenceId);
+      if (!sentence) continue;
+      sentence.translation = item.text.trim() ? { text: item.text, translator: item.translator } : null;
+      applied.push(item.sentenceId);
+    }
+    return applied;
+  },
   get_reading_progress: () => null,
   save_reading_progress: () => null,
   set_book_word_mode: () => null,
@@ -362,6 +395,14 @@ const handlers: Record<string, (args: Args) => unknown> = {
 export function installMockBackend() {
   mockWindows("main");
   mockConvertFileSrc("windows");
+  // Book images: the showcase's come straight from the dev server, others stay unresolved.
+  const internals = (window as unknown as { __TAURI_INTERNALS__: Record<string, unknown> })
+    .__TAURI_INTERNALS__;
+  const convert = internals.convertFileSrc as (path: string, protocol?: string) => string;
+  internals.convertFileSrc = (path: string, protocol = "asset") =>
+    protocol === "srpkg" && path.startsWith("showcase/")
+      ? `/samples/format-showcase/${path.slice("showcase/".length)}`
+      : convert(path, protocol);
   mockIPC(
     (cmd, args) => {
       const handler = handlers[cmd];

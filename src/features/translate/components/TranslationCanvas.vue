@@ -5,6 +5,8 @@ import { computed, nextTick, provide, ref, watch } from "vue";
 import type { Chapter } from "../../../types/srpkg";
 import { numberedNotes, type NumberedNote } from "../../book-layout/model/annotations";
 import { splitSections } from "../../reader/model/flowSections";
+import { selectedPassage } from "../../reader/model/selectedPassage";
+import { selectedSourceRanges } from "../../book-layout/dom/selection";
 import { buildTranslationRows } from "../model/translationRows";
 import type { SourceTarget } from "../model/sourceMenu";
 import CanvasSection from "./canvas/CanvasSection.vue";
@@ -123,10 +125,24 @@ watch(order, ({ rows, index }) => {
 watch(selected, (value) => emit("select-sentence", value), { immediate: true });
 
 defineExpose({ commitActive, selectSentence, scrollToSelection });
+
+/**
+ * Copying from the source column yields the original text only (no readings or note
+ * numbers; inline images give their stand-in text). Translation inputs copy natively.
+ */
+function onCopy(event: ClipboardEvent) {
+  if ((event.target as HTMLElement | null)?.closest?.("textarea, input")) return;
+  if (!root.value || !event.clipboardData) return;
+  const ranges = selectedSourceRanges(root.value, window.getSelection());
+  const passage = ranges.length ? selectedPassage(props.chapter.blocks, ranges) : null;
+  if (!passage) return;
+  event.clipboardData.setData("text/plain", passage.text);
+  event.preventDefault();
+}
 </script>
 
 <template>
-  <div ref="root" class="translation-canvas">
+  <div ref="root" class="translation-canvas" @copy="onCopy">
     <header class="canvas-head">
       <span>{{ languageName(sourceLang) }}原文</span>
       <span>{{ languageName(targetLang) }}译文</span>

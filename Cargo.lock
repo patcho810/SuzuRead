@@ -4540,6 +4540,8 @@ dependencies = [
 name = "srpkg-core"
 version = "0.1.0"
 dependencies = [
+ "percent-encoding",
+ "quick-xml",
  "regex",
  "serde",
  "serde_json",

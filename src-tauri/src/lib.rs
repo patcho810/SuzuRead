@@ -57,6 +57,7 @@ pub fn run() {
             commands::books::commit_book_import,
             commands::books::cancel_book_import,
             commands::books::set_book_word_mode,
+            commands::books::apply_translations,
             commands::history::record_query_history,
             commands::history::list_query_history,
             commands::history::delete_query_history,

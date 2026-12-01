@@ -11,6 +11,29 @@ export interface BlockRenderOptions {
   notes: NumberedNote[];
   assetUrl: (path: string) => string;
   firstInChapter: boolean;
+  /** The previous block asked for a page break after itself. */
+  previousBreakAfter?: boolean;
+}
+
+const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
+
+/** Author layout as clamped CSS variables and fixed classes, never as style strings. */
+function applyLayout(root: HTMLElement, layout: Block["layout"]): void {
+  if (!layout) return;
+  const em = (name: string, value: number | null | undefined, min: number, max: number) => {
+    if (value != null && Number.isFinite(value))
+      root.style.setProperty(name, `${clamp(value, min, max)}em`);
+  };
+  em("--block-start-indent", layout.start_indent, 0, 20);
+  em("--block-end-indent", layout.end_indent, 0, 20);
+  em("--block-text-indent", layout.text_indent, -20, 20);
+  if (layout.text_indent != null) root.classList.add("flow-block--text-indent");
+  if (layout.scale != null && Number.isFinite(layout.scale)) {
+    root.classList.add("flow-block--scaled");
+    root.style.setProperty("--block-scale", String(clamp(layout.scale, 0.5, 3)));
+  }
+  if (layout.font) root.classList.add(`flow-block--font-${layout.font}`);
+  if (layout.no_wrap) root.classList.add("flow-block--no-wrap");
 }
 
 function paragraph(className: string, text?: string): HTMLParagraphElement {
@@ -50,8 +73,18 @@ export function renderBlock(block: Block, options: BlockRenderOptions): HTMLElem
   if (layout?.page_break_before && layout.page_break_after) {
     // A block alone on its page sits in the vertical middle.
     root.classList.add("flow-block--page");
-  } else if (layout?.page_break_before) root.classList.add("flow-block--break");
+  } else if (layout?.page_break_before || options.previousBreakAfter)
+    root.classList.add("flow-block--break");
   if (layout?.align && layout.align !== "start") root.style.textAlign = layout.align;
+  applyLayout(root, layout);
+
+  if (block.type === "separator") {
+    root.classList.add("flow-block--separator");
+    const rule = document.createElement("hr");
+    rule.className = "book-separator";
+    root.append(rule);
+    return root;
+  }
 
   if (block.type === "image") {
     const figure = document.createElement("figure");
@@ -85,17 +118,23 @@ export function renderBlock(block: Block, options: BlockRenderOptions): HTMLElem
   const translation = (text: string, indent: boolean, extra = "") =>
     paragraph(`book-translation${extra}${indent ? " book-translation--indent" : ""}`, text);
 
+  // The translation of the paragraph's first line takes its first-line indent too.
+  const first = (index: number) => (index === 0 ? " book-translation--first" : "");
   if (options.bilingual && options.interlinear) {
-    for (const sentence of block.sentences) {
+    block.sentences.forEach((sentence, index) => {
       const element = paragraph("book-source");
       if (indented(sentence)) element.classList.add("book-source--indent");
-      element.append(sourceNode(wholeSentence(sentence), options.notes));
+      element.append(sourceNode(wholeSentence(sentence), options.notes, options));
       root.append(element);
       if (sentence.translation?.text)
         root.append(
-          translation(sentence.translation.text, indented(sentence), " book-translation--line"),
+          translation(
+            sentence.translation.text,
+            indented(sentence),
+            ` book-translation--line${first(index)}`,
+          ),
         );
-    }
+    });
     root.classList.add("flow-block--interlinear");
     return root;
   }
@@ -103,15 +142,16 @@ export function renderBlock(block: Block, options: BlockRenderOptions): HTMLElem
   for (const line of lines) {
     const element = paragraph("book-source");
     if (indented(line[0])) element.classList.add("book-source--indent");
-    for (const sentence of line) element.append(sourceNode(wholeSentence(sentence), options.notes));
+    for (const sentence of line)
+      element.append(sourceNode(wholeSentence(sentence), options.notes, options));
     root.append(element);
   }
   if (options.bilingual) {
     // One translation line per source line, after the whole source paragraph.
-    for (const line of lines) {
+    lines.forEach((line, index) => {
       const text = line.map((sentence) => sentence.translation?.text ?? "").join("");
-      if (text) root.append(translation(text, indented(line[0])));
-    }
+      if (text) root.append(translation(text, indented(line[0]), first(index)));
+    });
   }
   return root;
 }

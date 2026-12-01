@@ -40,6 +40,7 @@ import type { ChapterIssue } from "../../../api/project";
 import { srpkgAssetUrl } from "../../../api/asset";
 import { bookForProject, exportBookText, type BookRecord } from "../../../api/books";
 import { historyLocation } from "../../history/historyLocation";
+import { useCloseGuard } from "../../../composables/closeGuards";
 
 const props = defineProps<{ projectId: string }>();
 const router = useRouter();
@@ -390,6 +391,7 @@ async function open() {
 
 onMounted(() => void open());
 onBeforeRouteLeave(confirmLeave);
+useCloseGuard(confirmLeave);
 onBeforeRouteUpdate(confirmLeave);
 onBeforeUnmount(() => {
   canvas.value?.commitActive();

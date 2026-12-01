@@ -12,7 +12,8 @@ import { ChevronLeft, ChevronRight } from "@lucide/vue";
 import type { Block, Sentence, Token } from "../../../types/srpkg";
 import type { TextLocation, TextRange } from "../../../types/layout";
 import { numberedNotes, type NumberedNote } from "../../book-layout/model/annotations";
-import { selectedSourceRanges } from "../../book-layout/dom/selection";
+import { leafStart, selectedSourceRanges } from "../../book-layout/dom/selection";
+import { selectedPassage } from "../model/selectedPassage";
 import { renderBlock } from "../dom/renderBlock";
 import {
   sectionOfBlock,
@@ -22,6 +23,7 @@ import {
   type FlowTarget,
 } from "../model/flowSections";
 import { resolveFocusTranslation, type ReaderFocus } from "../model/focusNavigation";
+import FocusNoteBody from "./FocusNoteBody.vue";
 import "../../book-layout/book-layout.css";
 
 const props = defineProps<{
@@ -114,6 +116,7 @@ function renderSection(index: number): HTMLElement[] {
       notes,
       assetUrl: props.assetUrl,
       firstInChapter: section.start + offset === 0,
+      previousBreakAfter: props.blocks[section.start + offset - 1]?.layout?.page_break_after,
     }),
   );
 }
@@ -214,12 +217,15 @@ function locate(target: TextLocation): HTMLElement | null {
   const host = content.value!;
   if (target.sentenceId) {
     const offset = target.textKind === "translation" ? 0 : target.offset;
+    // Text leaves and inline image units, in reading order; an offset inside an image
+    // lands on the image.
+    const id = CSS.escape(target.sentenceId);
     const leaves = host.querySelectorAll<HTMLElement>(
-      `[data-sentence-id="${CSS.escape(target.sentenceId)}"][data-source-start]`,
+      `[data-sentence-id="${id}"][data-source-start], [data-sentence-id="${id}"][data-image-start]`,
     );
     let best: HTMLElement | null = leaves[0] ?? null;
     for (const leaf of leaves) {
-      if (Number(leaf.dataset.sourceStart) <= offset) best = leaf;
+      if (leafStart(leaf) <= offset) best = leaf;
       else break;
     }
     if (best) return best;
@@ -415,7 +421,9 @@ function centerLocation(at = 0.4): TextLocation | null {
     if (!section.dataset.filled) continue;
     const secRect = section.getBoundingClientRect();
     if (secRect.bottom <= viewRect.top || secRect.top >= viewRect.bottom) continue;
-    for (const element of section.querySelectorAll<HTMLElement>(".flow-block")) {
+    for (const element of section.querySelectorAll<HTMLElement>(
+      ".flow-block:not(.flow-block--separator)",
+    )) {
       const children = element.querySelectorAll<HTMLElement>(".book-source, .book-image");
       const first = (children[0] ?? element).getBoundingClientRect();
       const last = (children[children.length - 1] ?? element).getBoundingClientRect();
@@ -550,7 +558,9 @@ function onClick(event: MouseEvent) {
         : null;
     return;
   }
-  if (window.getSelection()?.toString()) return;
+  // A drag selection ends with a click; leave it alone. An image-only selection has no text.
+  const selection = window.getSelection();
+  if (selection?.toString() || selectedSourceRanges(content.value!, selection).length) return;
   const tokenNode = target.closest<HTMLElement>("[data-token-start]");
   const sentenceEl = target.closest<HTMLElement>("[data-sentence-id]");
   const sentence = sentences.get(sentenceEl?.dataset.sentenceId ?? "");
@@ -564,6 +574,7 @@ function onClick(event: MouseEvent) {
   }
   if (props.focusMode) {
     const blockEl = target.closest<HTMLElement>("[data-block-id]");
+    if (blockEl?.classList.contains("flow-block--separator")) return;
     const blockId = blockEl?.dataset.blockId;
     if (blockId) emit("focus-click", blockId, sentenceEl?.dataset.sentenceId ?? null);
     return;
@@ -574,6 +585,18 @@ function onClick(event: MouseEvent) {
 function onPointerDown(event: PointerEvent) {
   clearProgrammaticScroll();
   if (!(event.target as HTMLElement).closest("[data-note-id]")) openNote.value = null;
+}
+
+/**
+ * Copy the original text only: readings, note numbers and translations are decorations, and an
+ * inline image contributes its stand-in text. Selections without source text copy natively.
+ */
+function onCopy(event: ClipboardEvent) {
+  const ranges = selectedSourceRanges(content.value!, window.getSelection());
+  const passage = ranges.length ? selectedPassage(props.blocks, ranges) : null;
+  if (!passage || !event.clipboardData) return;
+  event.clipboardData.setData("text/plain", passage.text);
+  event.preventDefault();
 }
 
 function onContextMenu(event: MouseEvent) {
@@ -679,8 +702,13 @@ watch(
   () => void nextTick(syncMarginPosition),
   { deep: true },
 );
+let noteObserver: ResizeObserver | null = null;
 watch(marginNoteEl, (el) => {
-  if (el) scheduleMarginSync();
+  noteObserver?.disconnect();
+  if (!el) return;
+  noteObserver ??= new ResizeObserver(scheduleMarginSync);
+  noteObserver.observe(el);
+  scheduleMarginSync();
 });
 
 onMounted(() => {
@@ -709,6 +737,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   observer?.disconnect();
   resizeObserver?.disconnect();
+  noteObserver?.disconnect();
   viewport.value?.removeEventListener("scrollend", onScrollEnd);
   highlightStyle?.remove();
   if (marginRaf) cancelAnimationFrame(marginRaf);
@@ -746,6 +775,7 @@ defineExpose({ jumpTo, turnPage, centerFocus, currentLocation, centerLocation })
             paged ? { transform: `translateX(calc(${-page} * (100% + var(--flow-gap))))` } : {}
           "
           @click="onClick"
+          @copy="onCopy"
           @contextmenu="onContextMenu"
         />
         <nav v-if="!paged && blocks.length" class="book-flow__chapter-nav" aria-label="章节">
@@ -772,20 +802,9 @@ defineExpose({ jumpTo, turnPage, centerFocus, currentLocation, centerLocation })
         aria-live="polite"
         aria-label="当前译文"
       >
-        <span v-if="activeTranslation.sentencePosition" class="focus-note__meta">
-          {{ activeTranslation.sentencePosition.index }} /
-          {{ activeTranslation.sentencePosition.total }}
-        </span>
-        <template v-if="activeTranslation.lines.length">
-          <p
-            v-for="(line, index) in activeTranslation.lines"
-            :key="index"
-            :class="{ 'focus-note__heading': activeTranslation.isHeading }"
-          >
-            {{ line }}
-          </p>
-        </template>
-        <p v-else class="focus-note__empty">暂无译文</p>
+        <slot name="note" :translation="activeTranslation">
+          <FocusNoteBody :translation="activeTranslation" />
+        </slot>
       </aside>
     </Transition>
 
@@ -797,20 +816,9 @@ defineExpose({ jumpTo, turnPage, centerFocus, currentLocation, centerLocation })
         aria-label="当前译文"
       >
         <div class="focus-bottom-note__inner">
-          <span v-if="activeTranslation.sentencePosition" class="focus-note__meta">
-            {{ activeTranslation.sentencePosition.index }} /
-            {{ activeTranslation.sentencePosition.total }}
-          </span>
-          <template v-if="activeTranslation.lines.length">
-            <p
-              v-for="(line, index) in activeTranslation.lines"
-              :key="index"
-              :class="{ 'focus-note__heading': activeTranslation.isHeading }"
-            >
-              {{ line }}
-            </p>
-          </template>
-          <p v-else class="focus-note__empty">暂无译文</p>
+          <slot name="note" :translation="activeTranslation">
+            <FocusNoteBody :translation="activeTranslation" />
+          </slot>
         </div>
       </aside>
     </Transition>
@@ -893,6 +901,41 @@ defineExpose({ jumpTo, turnPage, centerFocus, currentLocation, centerLocation })
   font-weight: 650;
   line-height: 1.5;
 }
+/* Author layout (spec 2.3). Indents apply to source and translation alike; size and font
+   belong to the source text only. Values arrive as clamped CSS variables. */
+.book-flow__content :deep(.flow-block) {
+  padding-inline-start: var(--block-start-indent, 0);
+  padding-inline-end: var(--block-end-indent, 0);
+}
+.book-flow__content :deep(.flow-block--text-indent .book-source:first-of-type),
+.book-flow__content :deep(.flow-block--text-indent .book-translation--first) {
+  text-indent: var(--block-text-indent, 0);
+}
+.book-flow__content :deep(.flow-block--scaled .book-source) {
+  font-size: calc(var(--block-scale, 1) * 1em);
+}
+.book-flow__content :deep(.flow-block--heading.flow-block--scaled .book-source) {
+  font-size: calc(var(--block-scale, 1) * 1.25em);
+}
+.book-flow__content :deep(.flow-block--font-gothic .book-source) {
+  font-family: var(--font-book-gothic);
+}
+.book-flow__content :deep(.flow-block--font-mono .book-source) {
+  font-family: var(--font-book-mono);
+}
+.book-flow__content :deep(.flow-block--no-wrap) {
+  overflow-x: auto;
+}
+.book-flow__content :deep(.flow-block--no-wrap .book-source) {
+  white-space: pre;
+  overflow-wrap: normal;
+}
+.book-flow__content :deep(.book-separator) {
+  width: 30%;
+  margin: 0 auto;
+  border: 0;
+  border-top: 1px solid var(--r-border);
+}
 .book-flow__content :deep(.flow-block--heading) {
   --flow-pad-top: calc(var(--flow-line) * 1.5);
   --flow-pad-bottom: calc(var(--flow-line) * 0.5);
@@ -938,34 +981,6 @@ defineExpose({ jumpTo, turnPage, centerFocus, currentLocation, centerLocation })
   line-height: 1.78;
   letter-spacing: 0.015em;
   pointer-events: auto;
-}
-.focus-margin-note p,
-.focus-bottom-note p {
-  margin: 0;
-  white-space: break-spaces;
-  overflow-wrap: anywhere;
-}
-.focus-margin-note p + p,
-.focus-bottom-note p + p {
-  margin-top: 0.45em;
-}
-.focus-note__meta {
-  display: inline-block;
-  margin-bottom: 6px;
-  color: var(--r-text-faint);
-  font: 11px/1 var(--font-ui);
-  font-variant-numeric: tabular-nums;
-  letter-spacing: 0.04em;
-}
-.focus-note__heading {
-  color: var(--r-text);
-  font-weight: 550;
-  letter-spacing: 0.04em;
-}
-.focus-note__empty {
-  color: var(--r-text-faint);
-  font-family: var(--font-ui);
-  font-size: 13px;
 }
 /* Narrow-screen / AI-open fallback: calm bottom subtitle strip. */
 .focus-bottom-note {
@@ -1017,7 +1032,9 @@ defineExpose({ jumpTo, turnPage, centerFocus, currentLocation, centerLocation })
   display: flex;
   flex-direction: column;
   justify-content: center;
-  padding: var(--flow-line) 0;
+  /* Top and bottom only: the block's own side indents still apply. */
+  padding-top: var(--flow-line);
+  padding-bottom: var(--flow-line);
 }
 .book-flow__content :deep(.book-image img) {
   max-height: 80vh;

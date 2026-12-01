@@ -12,6 +12,16 @@ export function assertBlockLayout(block: Block, layout: BlockLayout): void {
   ) {
     throw new Error("标题级别仅用于标题段落，可选 1 至 6 级。");
   }
+  const lengths: [number | null | undefined, number, number][] = [
+    [layout.start_indent, 0, 20],
+    [layout.text_indent, -20, 20],
+    [layout.end_indent, 0, 20],
+    [layout.scale, 0.5, 3],
+  ];
+  for (const [value, min, max] of lengths) {
+    if (value != null && !(Number.isFinite(value) && value >= min && value <= max))
+      throw new Error("段落缩进或字号超出允许范围。");
+  }
 }
 
 /** An existing ID may only be reused when editing that exact annotation. */

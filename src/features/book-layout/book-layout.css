@@ -107,3 +107,91 @@
   overflow-wrap: anywhere;
   color: var(--r-text-dim);
 }
+
+/* ---- Inline marks (spec 2.3): fixed classes on text leaves ---- */
+.book-layout .mark-bold {
+  font-weight: 700;
+}
+.book-layout .mark-italic {
+  font-style: italic;
+}
+.book-layout .mark-underline {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+.book-layout .mark-strike {
+  text-decoration: line-through;
+}
+.book-layout .mark-underline.mark-strike {
+  text-decoration: underline line-through;
+}
+.book-layout .mark-sup,
+.book-layout .mark-sub {
+  font-size: 0.7em;
+  line-height: 0;
+}
+.book-layout .mark-sup {
+  vertical-align: super;
+}
+.book-layout .mark-sub {
+  vertical-align: sub;
+}
+.book-layout .mark-size {
+  font-size: calc(var(--mark-scale, 1) * 1em);
+}
+.book-layout .mark-font--gothic {
+  font-family: var(--font-book-gothic);
+}
+.book-layout .mark-font--mincho {
+  font-family: var(--font-reader);
+}
+.book-layout .mark-font--mono {
+  font-family: var(--font-book-mono);
+}
+/* 傍点. Horizontal text puts the marks above, as Japanese horizontal books do. */
+.book-layout .mark-emphasis {
+  text-emphasis-position: over right;
+}
+.book-layout .mark-emphasis--sesame {
+  text-emphasis-style: filled sesame;
+}
+.book-layout .mark-emphasis--dot {
+  text-emphasis-style: filled dot;
+}
+.book-layout .mark-emphasis--circle {
+  text-emphasis-style: filled circle;
+}
+.book-layout .mark-emphasis--double_circle {
+  text-emphasis-style: filled double-circle;
+}
+.book-layout .mark-emphasis--triangle {
+  text-emphasis-style: filled triangle;
+}
+.book-layout .mark-emphasis--open.mark-emphasis--sesame {
+  text-emphasis-style: open sesame;
+}
+.book-layout .mark-emphasis--open.mark-emphasis--dot {
+  text-emphasis-style: open dot;
+}
+.book-layout .mark-emphasis--open.mark-emphasis--circle {
+  text-emphasis-style: open circle;
+}
+.book-layout .mark-emphasis--open.mark-emphasis--double_circle {
+  text-emphasis-style: open double-circle;
+}
+.book-layout .mark-emphasis--open.mark-emphasis--triangle {
+  text-emphasis-style: open triangle;
+}
+
+/* ---- Inline images: one unit, sized with the text around it ---- */
+.book-layout .book-inline-image img {
+  display: inline-block;
+  height: 1em;
+  width: auto;
+  vertical-align: -0.12em;
+}
+/* Shown when an image is unavailable: its stand-in text, marked as such. */
+.book-layout .book-inline-image--text {
+  text-decoration: underline dotted var(--r-text-faint);
+  text-underline-offset: 0.2em;
+}

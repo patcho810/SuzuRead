@@ -43,6 +43,8 @@ pub fn full_check(reader: &mut SafeZipReader) -> Result<()> {
     check_manifest(&manifest)?;
 
     let mut seen_block_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut referenced: std::collections::BTreeSet<String> =
+        manifest.cover.iter().cloned().collect();
 
     for chapter_meta in &manifest.chapters {
         let raw = reader.read_chapter_raw(&chapter_meta.file)?;
@@ -56,6 +58,16 @@ pub fn full_check(reader: &mut SafeZipReader) -> Result<()> {
         }
 
         check_chapter(&chapter, &mut seen_block_ids)?;
+        referenced.extend(crate::assets::chapter_refs(&chapter).cloned());
+    }
+
+    for asset in &referenced {
+        sanitize_entry_name(asset)?;
+        if !reader.contains(asset) {
+            return Err(Error::InvalidPackage(format!(
+                "referenced asset `{asset}` is missing from the package"
+            )));
+        }
     }
 
     Ok(())
@@ -118,6 +130,7 @@ pub fn check_chapter(
         check_block_shape(block)?;
         crate::validate_layout::check_layout(block)?;
         crate::validate_layout::check_annotations(block, &mut annotation_ids)?;
+        crate::validate_layout::check_inline(block)?;
 
         for (i, sentence) in block.sentences.iter().enumerate() {
             let sctx = || format!("block `{}` sentence[{}]", block.id, i);
@@ -179,6 +192,14 @@ pub fn check_block_shape(block: &Block) -> Result<()> {
                     img.src
                 ))
             })?;
+        }
+        BlockType::Separator => {
+            if !block.sentences.is_empty() || block.image.is_some() || block.translation.is_some() {
+                return Err(Error::InvalidPackage(format!(
+                    "{}: separator block must not carry sentences, image or translation",
+                    ctx()
+                )));
+            }
         }
     }
     Ok(())
@@ -325,6 +346,8 @@ mod tests {
             indent: false,
             line_start: true,
             ruby: vec![],
+            marks: vec![],
+            inline_images: vec![],
         }
     }
 
@@ -445,5 +468,242 @@ mod tests {
     #[test]
     fn rejects_image_src_path_escape() {
         assert!(check_block_shape(&image_block("../../etc/passwd")).is_err());
+    }
+
+    // ---- spec 2.3: separator, marks, inline images, layout ranges ----
+
+    use crate::layout::RubyAnnotation;
+    use crate::layout::{BlockLayout, EmphasisStyle, InlineImage, InlineMark, MarkKind};
+
+    fn separator() -> Block {
+        let mut b = image_block("assets/x.jpg");
+        b.id = "sep".into();
+        b.block_type = BlockType::Separator;
+        b.image = None;
+        b
+    }
+
+    fn mark(start: u32, end: u32, kind: MarkKind) -> InlineMark {
+        InlineMark { start, end, kind }
+    }
+
+    fn picture(start: u32, end: u32, src: &str) -> InlineImage {
+        InlineImage {
+            start,
+            end,
+            src: src.into(),
+            alt: None,
+            width: None,
+            height: None,
+        }
+    }
+
+    fn check(block: &Block) -> Result<()> {
+        let chapter = Chapter {
+            chapter_id: "ch1".into(),
+            blocks: vec![block.clone()],
+        };
+        check_chapter(&chapter, &mut std::collections::HashSet::new())
+    }
+
+    fn styled(text: &str, marks: Vec<InlineMark>, images: Vec<InlineImage>) -> Block {
+        let mut b = block_with(text, vec![]);
+        b.sentences[0].marks = marks;
+        b.sentences[0].inline_images = images;
+        b
+    }
+
+    #[test]
+    fn separator_shape() {
+        assert!(check(&separator()).is_ok());
+        let mut with_text = separator();
+        with_text.sentences = vec![sentence("s1", "x", vec![])];
+        assert!(check(&with_text).is_err());
+        let mut with_image = separator();
+        with_image.image = image_block("assets/x.jpg").image;
+        assert!(check(&with_image).is_err());
+    }
+
+    #[test]
+    fn marks_need_valid_utf16_ranges() {
+        assert!(check(&styled("abc", vec![mark(0, 3, MarkKind::Bold)], vec![])).is_ok());
+        assert!(check(&styled("abc", vec![mark(1, 4, MarkKind::Bold)], vec![])).is_err());
+        assert!(check(&styled("abc", vec![mark(2, 2, MarkKind::Bold)], vec![])).is_err());
+        // "a\u{1F600}b": offset 2 is inside the surrogate pair.
+        let emoji = "a\u{1F600}b";
+        assert!(check(&styled(emoji, vec![mark(0, 2, MarkKind::Bold)], vec![])).is_err());
+        assert!(check(&styled(emoji, vec![mark(1, 3, MarkKind::Bold)], vec![])).is_ok());
+    }
+
+    #[test]
+    fn one_value_per_character_per_attribute() {
+        let overlap = |a: MarkKind, b: MarkKind| {
+            check(&styled(
+                "abcdef",
+                vec![mark(0, 3, a), mark(2, 5, b)],
+                vec![],
+            ))
+        };
+        assert!(overlap(MarkKind::Bold, MarkKind::Bold).is_err());
+        assert!(overlap(MarkKind::Sup, MarkKind::Sub).is_err());
+        let sesame = MarkKind::Emphasis {
+            style: EmphasisStyle::Sesame,
+            filled: None,
+        };
+        let dot = MarkKind::Emphasis {
+            style: EmphasisStyle::Dot,
+            filled: None,
+        };
+        assert!(overlap(sesame.clone(), dot).is_err());
+        assert!(overlap(MarkKind::Size { scale: 1.5 }, MarkKind::Size { scale: 2.0 }).is_err());
+        // Different attributes may stack; touching ranges of one attribute are fine.
+        assert!(overlap(MarkKind::Bold, sesame).is_ok());
+        let touching = vec![mark(0, 3, MarkKind::Bold), mark(3, 5, MarkKind::Bold)];
+        assert!(check(&styled("abcdef", touching, vec![])).is_ok());
+    }
+
+    #[test]
+    fn mark_values_and_count_are_limited() {
+        let size = |scale| {
+            check(&styled(
+                "ab",
+                vec![mark(0, 1, MarkKind::Size { scale })],
+                vec![],
+            ))
+        };
+        assert!(size(0.5).is_ok());
+        assert!(size(3.5).is_err());
+        assert!(size(f32::NAN).is_err());
+        let text = "x".repeat(300);
+        let many = (0..257).map(|i| mark(i, i + 1, MarkKind::Bold)).collect();
+        assert!(check(&styled(&text, many, vec![])).is_err());
+    }
+
+    #[test]
+    fn inline_images_are_whole_units_under_assets() {
+        let gaiji = "a\u{3013}\u{3013}b";
+        let ok = styled(gaiji, vec![], vec![picture(1, 3, "assets/g.png")]);
+        assert!(check(&ok).is_ok());
+        assert!(check(&styled(gaiji, vec![], vec![picture(1, 2, "content/x.png")])).is_err());
+        assert!(check(&styled(
+            gaiji,
+            vec![],
+            vec![picture(1, 2, "assets/../x.png")]
+        ))
+        .is_err());
+        let overlapping = vec![picture(0, 2, "assets/a.png"), picture(1, 3, "assets/b.png")];
+        assert!(check(&styled("abcd", vec![], overlapping)).is_err());
+        // A mark may cover the image whole, but not part of it.
+        let whole = vec![mark(0, 3, MarkKind::Bold)];
+        assert!(check(&styled(gaiji, whole, vec![picture(1, 3, "assets/g.png")])).is_ok());
+        let part = vec![mark(0, 2, MarkKind::Bold)];
+        assert!(check(&styled(gaiji, part, vec![picture(1, 3, "assets/g.png")])).is_err());
+        let mut ruby = styled(gaiji, vec![], vec![picture(1, 3, "assets/g.png")]);
+        ruby.sentences[0].ruby = vec![RubyAnnotation {
+            id: "r1".into(),
+            start: 2,
+            end: 4,
+            text: "yomi".into(),
+            style: Default::default(),
+        }];
+        assert!(check(&ruby).is_err());
+        ruby.sentences[0].ruby[0].start = 1;
+        assert!(check(&ruby).is_ok());
+    }
+
+    #[test]
+    fn layout_lengths_are_limited() {
+        let with = |layout: BlockLayout| {
+            let mut b = block_with("x", vec![]);
+            b.layout = Some(layout);
+            check(&b)
+        };
+        let hanging = BlockLayout {
+            start_indent: Some(1.0),
+            text_indent: Some(-1.0),
+            ..Default::default()
+        };
+        assert!(with(hanging).is_ok());
+        assert!(with(BlockLayout {
+            start_indent: Some(-1.0),
+            ..Default::default()
+        })
+        .is_err());
+        assert!(with(BlockLayout {
+            scale: Some(4.0),
+            ..Default::default()
+        })
+        .is_err());
+        let infinite = BlockLayout {
+            end_indent: Some(f32::INFINITY),
+            ..Default::default()
+        };
+        assert!(with(infinite).is_err());
+    }
+
+    #[test]
+    fn mark_json_shape() {
+        let parsed: InlineMark =
+            serde_json::from_str(r#"{"start":0,"end":1,"kind":"emphasis","style":"sesame"}"#)
+                .unwrap();
+        let sesame = MarkKind::Emphasis {
+            style: EmphasisStyle::Sesame,
+            filled: None,
+        };
+        assert_eq!(parsed.kind, sesame);
+        let written = serde_json::to_value(mark(0, 2, MarkKind::Size { scale: 1.5 })).unwrap();
+        assert_eq!(
+            written,
+            serde_json::json!({"start":0,"end":2,"kind":"size","scale":1.5})
+        );
+        // Unknown kinds and known kinds with missing payload are errors, not silently dropped.
+        let unknown = r#"{"start":0,"end":1,"kind":"glow"}"#;
+        assert!(serde_json::from_str::<InlineMark>(unknown).is_err());
+        let missing = r#"{"start":0,"end":1,"kind":"size"}"#;
+        assert!(serde_json::from_str::<InlineMark>(missing).is_err());
+    }
+
+    #[test]
+    fn full_check_requires_referenced_assets() {
+        use crate::manifest::{ChapterMeta, Features};
+        let manifest = Manifest {
+            spec_version: SPEC_VERSION.into(),
+            manifest_package_id: "t".into(),
+            title: "t".into(),
+            authors: vec![],
+            description: None,
+            cover: None,
+            source_lang: "ja".into(),
+            target_lang: "zh-CN".into(),
+            features: Features::default(),
+            chapters: vec![ChapterMeta {
+                id: "ch1".into(),
+                title: "1".into(),
+                file: "content/ch1.json".into(),
+                word_count: None,
+            }],
+            extensions: serde_json::Value::Null,
+            writing_mode: None,
+            page_progression: None,
+        };
+        let chapter = Chapter {
+            chapter_id: "ch1".into(),
+            blocks: vec![styled(
+                "\u{3013}",
+                vec![],
+                vec![picture(0, 1, "assets/g.png")],
+            )],
+        };
+        let pack = |with_asset: bool| {
+            let mut builder = crate::PackageBuilder::new(&manifest).unwrap();
+            builder.add_chapter("content/ch1.json", &chapter).unwrap();
+            if with_asset {
+                builder.add_asset("assets/g.png", b"png").unwrap();
+            }
+            let mut reader = SafeZipReader::open(builder.finish().unwrap()).unwrap();
+            full_check(&mut reader)
+        };
+        assert!(pack(true).is_ok());
+        assert!(pack(false).is_err());
     }
 }

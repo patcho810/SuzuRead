@@ -7,16 +7,18 @@ interface ReaderPanelResizeOptions {
 }
 
 /**
- * 只处理 AI 面板的拖拽/键盘尺寸调整，不持有面板开关或持久化状态。
+ * 只处理 AI 面板（在阅读页左侧，拖拽条在右缘）的拖拽/键盘尺寸调整，不持有面板开关或持久化状态。
  * 尺寸提交回父层后由 readerPanels store 保存，避免组件同时承担布局和状态职责。
  */
 export function useReaderPanelResize({ width, setWidth }: ReaderPanelResizeOptions) {
   const previewWidth = ref(width.value);
   let dragging = false;
+  let startX = 0;
+  let startWidth = 0;
 
   function move(event: PointerEvent) {
     if (!dragging) return;
-    previewWidth.value = clampReaderPanelWidth(window.innerWidth - event.clientX);
+    previewWidth.value = clampReaderPanelWidth(startWidth + event.clientX - startX);
     document.documentElement.style.cursor = "col-resize";
   }
 
@@ -32,6 +34,8 @@ export function useReaderPanelResize({ width, setWidth }: ReaderPanelResizeOptio
   function start(event: PointerEvent) {
     event.preventDefault();
     dragging = true;
+    startX = event.clientX;
+    startWidth = width.value;
     previewWidth.value = width.value;
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", stop);
@@ -41,7 +45,7 @@ export function useReaderPanelResize({ width, setWidth }: ReaderPanelResizeOptio
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
     event.preventDefault();
     const delta =
-      event.key === "ArrowLeft" ? READER_PANEL_KEYBOARD_STEP : -READER_PANEL_KEYBOARD_STEP;
+      event.key === "ArrowRight" ? READER_PANEL_KEYBOARD_STEP : -READER_PANEL_KEYBOARD_STEP;
     setWidth(clampReaderPanelWidth(width.value + delta));
   }
 
