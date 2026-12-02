@@ -1,6 +1,6 @@
-//! 非敏感应用设置读写。
+//! 连接参数类型，以及旧版单一 AI 配置的读取与删除（现在的服务列表见 `ai_services`）。
 //!
-//! API Key 不进入 SQLite；这里只保存 OpenAI-compatible 的 Base URL、模型和鉴权方式。
+//! API Key 不进入 SQLite。
 
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
@@ -29,6 +29,18 @@ pub async fn load_ai_settings(pool: &SqlitePool) -> Result<Option<StoredAiSettin
         .map_err(Into::into)
 }
 
+pub async fn delete_ai_settings<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+) -> Result<()> {
+    sqlx::query("DELETE FROM settings WHERE key = ?")
+        .bind(AI_SETTINGS_KEY)
+        .execute(executor)
+        .await?;
+    Ok(())
+}
+
+/// Only tests still write the old record, to exercise the migration.
+#[cfg(test)]
 pub async fn save_ai_settings(pool: &SqlitePool, settings: &StoredAiSettings) -> Result<()> {
     let value = serde_json::to_string(settings)?;
     sqlx::query(

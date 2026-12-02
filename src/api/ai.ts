@@ -1,20 +1,33 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 
-export interface AiSettings {
+/** 一个已保存的服务（Rust `AiServiceView`）。 */
+export interface AiService {
+  id: string;
+  name: string;
   baseUrl: string;
   model: string;
   noAuth: boolean;
+  /** 每次请求最多发送的输入字数。 */
+  contextChars: number;
   /** 仅表示 keyring 中是否已有密钥；后端永远不会返回明文。 */
   hasApiKey: boolean;
 }
 
-export interface AiSettingsInput {
+export interface AiServiceInput {
+  /** null 表示新建。 */
+  id: string | null;
+  name: string;
   baseUrl: string;
   model: string;
   noAuth: boolean;
+  contextChars: number;
   /** null 表示沿用已保存的密钥；无需鉴权时后端会忽略并清除旧密钥。 */
   apiKey: string | null;
 }
+
+export type AiRole = "chat" | "translate" | "organize";
+/** 每种用途实际使用的服务 id；没有任何服务时为 null。 */
+export type AiRoles = Record<AiRole, string | null>;
 
 export interface AiConnectionTestResult {
   ok: boolean;
@@ -81,16 +94,20 @@ export type ChatChunk =
   | { kind: "cancelled" }
   | { kind: "error"; message: string };
 
-export function getAiSettings(): Promise<AiSettings> {
-  return invoke<AiSettings>("get_ai_settings");
-}
+export const listAiServices = (): Promise<AiService[]> => invoke("list_ai_services");
+export const saveAiService = (input: AiServiceInput): Promise<AiService> =>
+  invoke("save_ai_service", { input });
+export const deleteAiService = (serviceId: string): Promise<void> =>
+  invoke("delete_ai_service", { serviceId });
+export const testAiService = (input: AiServiceInput): Promise<AiConnectionTestResult> =>
+  invoke("test_ai_service", { input });
+export const getAiRoles = (): Promise<AiRoles> => invoke("get_ai_roles");
+export const saveAiRoles = (roles: AiRoles): Promise<AiRoles> => invoke("save_ai_roles", { roles });
 
-export function saveAiSettings(input: AiSettingsInput): Promise<AiSettings> {
-  return invoke<AiSettings>("save_ai_settings", { input });
-}
-
-export function testAiConnection(input: AiSettingsInput): Promise<AiConnectionTestResult> {
-  return invoke<AiConnectionTestResult>("test_ai_connection", { input });
+/** 某种用途实际会用的服务；没有配置时返回 null。 */
+export async function serviceForRole(role: AiRole): Promise<AiService | null> {
+  const [services, roles] = await Promise.all([listAiServices(), getAiRoles()]);
+  return services.find((service) => service.id === roles[role]) ?? null;
 }
 
 /**

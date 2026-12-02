@@ -3,6 +3,7 @@
 //! 核心逻辑全在 Rust；前端只通过 invoke 调用命令，不直接执行 SQL。
 //! 迁移文件在 `src-tauri/migrations/`，启动时由 `sqlx::migrate!` 执行。
 
+pub mod ai_services;
 pub mod dictionaries;
 pub mod glossaries;
 pub mod history;

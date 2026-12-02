@@ -3,32 +3,46 @@
 use tauri::{ipc::Channel, State};
 
 use crate::{
-    ai::{
-        prompt::AiChatRequest, AiConnectionTestResult, AiSettingsInput, AiSettingsView, ChatChunk,
-    },
+    ai::{prompt::AiChatRequest, AiConnectionTestResult, AiServiceInput, AiServiceView, ChatChunk},
+    db::ai_services::AiRoles,
     error::Result,
     state::AppState,
 };
 
 #[tauri::command]
-pub async fn get_ai_settings(state: State<'_, AppState>) -> Result<AiSettingsView> {
-    state.ai.get_settings(&state.pool).await
+pub async fn list_ai_services(state: State<'_, AppState>) -> Result<Vec<AiServiceView>> {
+    state.ai.list_services(&state.pool).await
 }
 
 #[tauri::command]
-pub async fn save_ai_settings(
+pub async fn save_ai_service(
     state: State<'_, AppState>,
-    input: AiSettingsInput,
-) -> Result<AiSettingsView> {
-    state.ai.save_settings(&state.pool, input).await
+    input: AiServiceInput,
+) -> Result<AiServiceView> {
+    state.ai.save_service(&state.pool, input).await
 }
 
 #[tauri::command]
-pub async fn test_ai_connection(
+pub async fn delete_ai_service(state: State<'_, AppState>, service_id: String) -> Result<()> {
+    state.ai.delete_service(&state.pool, &service_id).await
+}
+
+#[tauri::command]
+pub async fn test_ai_service(
     state: State<'_, AppState>,
-    input: AiSettingsInput,
+    input: AiServiceInput,
 ) -> Result<AiConnectionTestResult> {
-    state.ai.test_connection(input).await
+    state.ai.test_service(input).await
+}
+
+#[tauri::command]
+pub async fn get_ai_roles(state: State<'_, AppState>) -> Result<AiRoles> {
+    state.ai.get_roles(&state.pool).await
+}
+
+#[tauri::command]
+pub async fn save_ai_roles(state: State<'_, AppState>, roles: AiRoles) -> Result<AiRoles> {
+    state.ai.save_roles(&state.pool, roles).await
 }
 
 /// 流式对话：增量与结果都经 `on_event` 推送，命令本身在回答结束后才返回。

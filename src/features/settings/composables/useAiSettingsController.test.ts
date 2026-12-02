@@ -1,64 +1,88 @@
-import { nextTick } from "vue";
 import { describe, expect, it, vi } from "vitest";
-import type { AiSettings } from "../../../api/ai";
+import type { AiService } from "../../../api/ai";
 import { useAiSettingsController, type AiSettingsApi } from "./useAiSettingsController";
 
-const configured: AiSettings = {
+const first: AiService = {
+  id: "default",
+  name: "主力",
   baseUrl: "https://api.example.com/v1",
   model: "model-a",
   noAuth: false,
+  contextChars: 32_000,
   hasApiKey: true,
 };
+const second: AiService = { ...first, id: "b", name: "小模型", model: "model-b" };
+const ok = { ok: true, message: "ok", latencyMs: 12, httpStatus: 200, model: "model-a" };
 
-function api(overrides: Partial<AiSettingsApi> = {}): AiSettingsApi {
+function api(services: AiService[], overrides: Partial<AiSettingsApi> = {}): AiSettingsApi {
   return {
-    get: vi.fn().mockResolvedValue(configured),
-    save: vi.fn().mockResolvedValue(configured),
-    test: vi.fn().mockResolvedValue({
-      ok: true,
-      message: "ok",
-      latencyMs: 12,
-      httpStatus: 200,
-      model: "model-a",
-    }),
+    list: vi.fn().mockResolvedValue(services),
+    save: vi.fn().mockResolvedValue(first),
+    remove: vi.fn().mockResolvedValue(undefined),
+    test: vi.fn().mockResolvedValue(ok),
+    getRoles: vi.fn().mockResolvedValue({ chat: "default", translate: "default", organize: "b" }),
+    saveRoles: vi.fn(async (roles) => roles),
     ...overrides,
   };
 }
 
 describe("useAiSettingsController", () => {
-  it("loads settings without exposing the saved secret", async () => {
-    const controller = useAiSettingsController(api());
-    await controller.load();
+  it("opens a new-service form only when nothing is configured", async () => {
+    const empty = useAiSettingsController(api([]));
+    await empty.load();
+    expect(empty.draft.value?.id).toBeNull();
 
-    expect(controller.draft.value).toEqual({
-      baseUrl: configured.baseUrl,
-      model: configured.model,
-      noAuth: false,
-      apiKey: "",
-    });
-    expect(controller.hasApiKey.value).toBe(true);
-    expect(controller.status.value.label).toBe("未验证");
+    const configured = useAiSettingsController(api([first]));
+    await configured.load();
+    expect(configured.draft.value).toBeNull();
   });
 
-  it("marks a tested draft unverified after it changes", async () => {
-    const controller = useAiSettingsController(api());
+  it("edits a service without exposing its secret, and toggles closed", async () => {
+    const controller = useAiSettingsController(api([first, second]));
     await controller.load();
-    await controller.test();
-    expect(controller.status.value.label).toBe("连接正常");
+    controller.edit(second);
+    expect(controller.draft.value).toMatchObject({ id: "b", model: "model-b", apiKey: "" });
+    expect(controller.hasApiKey.value).toBe(true);
+    controller.edit(second);
+    expect(controller.draft.value).toBeNull();
+  });
 
-    controller.draft.value.model = "model-b";
-    controller.markUnverified();
-    await nextTick();
-
+  it("drops a test result that arrives after another form was opened", async () => {
+    let finish: (value: typeof ok) => void = () => {};
+    const controller = useAiSettingsController(
+      api([first, second], {
+        test: vi.fn(() => new Promise<typeof ok>((resolve) => (finish = resolve))),
+      }),
+    );
+    await controller.load();
+    controller.edit(first);
+    const pending = controller.test();
+    controller.edit(second);
+    finish(ok);
+    expect(await pending).toBe(false);
     expect(controller.testResult.value).toBeNull();
-    expect(controller.status.value.label).toBe("未验证");
+    expect(controller.testing.value).toBe(false);
+  });
+
+  it("saves one role and keeps the others", async () => {
+    const saveRoles = vi.fn(async (roles) => roles);
+    const controller = useAiSettingsController(api([first, second], { saveRoles }));
+    await controller.load();
+    await controller.setRole("translate", "b");
+    expect(saveRoles).toHaveBeenCalledWith({
+      chat: "default",
+      translate: "b",
+      organize: "b",
+    });
+    expect(controller.roles.value.translate).toBe("b");
   });
 
   it("keeps failures in controller state for the section to render", async () => {
     const controller = useAiSettingsController(
-      api({ save: vi.fn().mockRejectedValue(new Error("offline")) }),
+      api([first], { save: vi.fn().mockRejectedValue(new Error("offline")) }),
     );
     await controller.load();
+    controller.edit(first);
 
     expect(await controller.save()).toBe(false);
     expect(controller.error.value).toContain("offline");

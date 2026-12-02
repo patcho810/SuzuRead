@@ -40,6 +40,13 @@ pub fn run() {
             let pool = tauri::async_runtime::block_on(db::init_pool(&db_path))
                 .expect("failed to initialize database");
 
+            // The former single AI configuration becomes the first entry of the service list.
+            if let Err(error) = tauri::async_runtime::block_on(
+                db::ai_services::migrate_single_config(&pool, ai::DEFAULT_CONTEXT_CHARS),
+            ) {
+                eprintln!("AI settings migration failed: {error}");
+            }
+
             let state = AppState::new(pool, &app_data_dir)
                 .expect("failed to initialize dictionary manager");
             // Libraries from before the unified book model are upgraded once, here.
@@ -61,9 +68,12 @@ pub fn run() {
             commands::history::record_query_history,
             commands::history::list_query_history,
             commands::history::delete_query_history,
-            commands::ai::get_ai_settings,
-            commands::ai::save_ai_settings,
-            commands::ai::test_ai_connection,
+            commands::ai::list_ai_services,
+            commands::ai::save_ai_service,
+            commands::ai::delete_ai_service,
+            commands::ai::test_ai_service,
+            commands::ai::get_ai_roles,
+            commands::ai::save_ai_roles,
             commands::ai::stream_ai_chat,
             commands::ai::cancel_ai_chat,
             commands::ai::stream_ai_task,

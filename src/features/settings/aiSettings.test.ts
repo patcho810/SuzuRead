@@ -1,45 +1,55 @@
 import { describe, expect, it } from "vitest";
-import { aiStatusMeta, isAiSettingsReady, toAiSettingsInput } from "./aiSettings";
+import { draftOf, isServiceDraftReady, newServiceDraft, toServiceInput } from "./aiSettings";
 
-describe("AI settings form", () => {
+const filled = { ...newServiceDraft(), baseUrl: "https://example.com/v1", model: "m" };
+
+describe("AI service form", () => {
   it("normalizes fields and uses null to preserve an existing key", () => {
     expect(
-      toAiSettingsInput({
+      toServiceInput({
+        ...filled,
+        id: "default",
+        name: "  主力  ",
         baseUrl: "  https://example.com/v1/  ",
         model: "  reader-model  ",
-        noAuth: false,
         apiKey: "   ",
       }),
     ).toEqual({
+      id: "default",
+      name: "主力",
       baseUrl: "https://example.com/v1/",
       model: "reader-model",
       noAuth: false,
+      contextChars: 32_000,
       apiKey: null,
     });
   });
 
   it("never submits a typed key when no-auth mode is enabled", () => {
     expect(
-      toAiSettingsInput({
-        baseUrl: "http://127.0.0.1:11434/v1",
-        model: "qwen3",
-        noAuth: true,
-        apiKey: "should-not-leave-the-form",
-      }).apiKey,
+      toServiceInput({ ...filled, noAuth: true, apiKey: "should-not-leave-the-form" }).apiKey,
     ).toBeNull();
   });
 
-  it("requires both endpoint and model and exposes deterministic status labels", () => {
-    expect(
-      isAiSettingsReady({
-        baseUrl: "https://example.com/v1",
-        model: "m",
-        noAuth: true,
-        apiKey: "",
-      }),
-    ).toBe(true);
-    expect(isAiSettingsReady({ baseUrl: "", model: "m", noAuth: true, apiKey: "" })).toBe(false);
-    expect(aiStatusMeta("success")).toEqual({ label: "连接正常", type: "success" });
-    expect(aiStatusMeta("error")).toEqual({ label: "测试失败", type: "error" });
+  it("requires endpoint, model and a context length in range", () => {
+    expect(isServiceDraftReady(filled)).toBe(true);
+    expect(isServiceDraftReady({ ...filled, baseUrl: " " })).toBe(false);
+    for (const contextChars of [null, 7_999, 400_001]) {
+      expect(isServiceDraftReady({ ...filled, contextChars })).toBe(false);
+    }
+  });
+
+  it("never carries a key into the draft of a saved service", () => {
+    const draft = draftOf({
+      id: "a",
+      name: "n",
+      baseUrl: "u",
+      model: "m",
+      noAuth: false,
+      contextChars: 8_000,
+      hasApiKey: true,
+    });
+    expect(draft.apiKey).toBe("");
+    expect(draft).not.toHaveProperty("hasApiKey");
   });
 });

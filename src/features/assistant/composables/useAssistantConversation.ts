@@ -3,10 +3,10 @@
 import { computed, getCurrentScope, onScopeDispose, ref } from "vue";
 import {
   cancelAiChat,
-  getAiSettings,
+  serviceForRole,
   streamAiChat,
   type AiChatRequest,
-  type AiSettings,
+  type AiService,
   type ChatAsk,
   type ChatChunk,
   type ChatContext,
@@ -37,8 +37,11 @@ export type QueryItem = {
   createdAt: string;
 };
 
+type ChatService = Pick<AiService, "baseUrl" | "model" | "noAuth" | "hasApiKey">;
+
 export interface AssistantApi {
-  getSettings(): Promise<AiSettings>;
+  /** 对话用途的服务；未配置时为 null。 */
+  getSettings(): Promise<ChatService | null>;
   stream(request: AiChatRequest, onChunk: (chunk: ChatChunk) => void): Promise<void>;
   cancel(requestId: string): Promise<boolean>;
 }
@@ -52,7 +55,7 @@ export interface AssistantConversationOptions {
 }
 
 const defaultApi: AssistantApi = {
-  getSettings: getAiSettings,
+  getSettings: () => serviceForRole("chat"),
   stream: streamAiChat,
   cancel: cancelAiChat,
 };
@@ -97,6 +100,7 @@ export function useAssistantConversation(options: AssistantConversationOptions) 
       try {
         const settings = await api.getSettings();
         const configured =
+          settings !== null &&
           settings.baseUrl.trim().length > 0 &&
           settings.model.trim().length > 0 &&
           (settings.noAuth || settings.hasApiKey);

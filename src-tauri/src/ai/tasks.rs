@@ -85,6 +85,14 @@ pub struct CandidateLine {
 }
 
 impl AiTaskRequest {
+    /// 用哪种用途的服务来做。
+    pub fn role(&self) -> super::AiRole {
+        match self {
+            Self::Draft(_) => super::AiRole::Translate,
+            Self::Structure(_) => super::AiRole::Organize,
+        }
+    }
+
     pub fn request_id(&self) -> &str {
         match self {
             Self::Draft(request) => &request.request_id,

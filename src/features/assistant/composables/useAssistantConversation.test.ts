@@ -1,7 +1,7 @@
 ﻿import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   AiChatRequest,
-  AiSettings,
+  AiService,
   ChatChunk,
   ChatContext,
   SentenceRef,
@@ -13,7 +13,9 @@ import {
   type AssistantMessage,
 } from "./useAssistantConversation";
 
-const configured: AiSettings = {
+type ChatService = Pick<AiService, "baseUrl" | "model" | "noAuth" | "hasApiKey">;
+
+const configured: ChatService = {
   baseUrl: "https://api.example.com/v1",
   model: "model-a",
   noAuth: false,
@@ -44,7 +46,7 @@ interface PendingStream {
 }
 
 /** 可控的假后端：每次 stream 调用挂起，由测试决定推送什么、何时结束。 */
-function fakeApi(settings: AiSettings = configured) {
+function fakeApi(settings: ChatService = configured) {
   const streams: PendingStream[] = [];
   const api: AssistantApi = {
     getSettings: vi.fn().mockResolvedValue(settings),
@@ -63,7 +65,7 @@ async function flush() {
   for (let index = 0; index < 5; index += 1) await Promise.resolve();
 }
 
-function setup(settings?: AiSettings, getFocus: () => SentenceRef | null = () => focus) {
+function setup(settings?: ChatService, getFocus: () => SentenceRef | null = () => focus) {
   const { api, streams } = fakeApi(settings);
   const conversation = useAssistantConversation({
     context: () => context,

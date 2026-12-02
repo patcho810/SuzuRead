@@ -275,6 +275,23 @@ function taskAnswer(request: { kind: string; sentences?: string[]; lines?: unkno
   return (request.lines ?? []).map((_, i) => `[${i + 1}] ${["heading", "noise", "body"][i % 3]}`).join("\n");
 }
 
+const aiServices = [
+  {
+    id: "default",
+    name: "preview-model",
+    baseUrl: "https://api.example.invalid/v1",
+    model: "preview-model",
+    noAuth: false,
+    contextChars: 32000,
+    hasApiKey: true,
+  },
+];
+const aiRoles: { chat: string | null; translate: string | null; organize: string | null } = {
+  chat: null,
+  translate: null,
+  organize: null,
+};
+
 const handlers: Record<string, (args: Args) => unknown> = {
   list_books: () => books,
   get_book: ({ bookId }) => books.find((b) => b.bookId === bookId) ?? books[0],
@@ -340,14 +357,26 @@ const handlers: Record<string, (args: Args) => unknown> = {
   glossary_workspace: () => glossary,
   save_glossary_collection: ({ collection }) => collection,
   link_book_glossaries: () => null,
-  get_ai_settings: () => ({
-    baseUrl: "https://api.example.invalid/v1",
-    model: "preview-model",
-    noAuth: false,
-    hasApiKey: true,
-  }),
-  save_ai_settings: ({ input }) => ({ ...(input as object), hasApiKey: true }),
-  test_ai_connection: () => ({ ok: true, message: "连接正常", latencyMs: 320, httpStatus: 200, model: "preview-model" }),
+  list_ai_services: () => aiServices,
+  save_ai_service: ({ input }) => {
+    const { apiKey: _key, ...fields } = input as Record<string, unknown> & { id: string | null };
+    const id = fields.id ?? `svc-${aiServices.length + 1}`;
+    const saved = { ...fields, id, name: fields.name || fields.model, hasApiKey: true };
+    const index = aiServices.findIndex((s) => s.id === id);
+    aiServices.splice(index < 0 ? aiServices.length : index, index < 0 ? 0 : 1, saved as never);
+    return saved;
+  },
+  delete_ai_service: ({ serviceId }) => {
+    aiServices.splice(aiServices.findIndex((s) => s.id === serviceId), 1);
+    return null;
+  },
+  test_ai_service: () => ({ ok: true, message: "连接正常", latencyMs: 320, httpStatus: 200, model: "preview-model" }),
+  get_ai_roles: () => {
+    const effective = (id: string | null) =>
+      aiServices.find((s) => s.id === id)?.id ?? aiServices[0]?.id ?? null;
+    return { chat: effective(aiRoles.chat), translate: effective(aiRoles.translate), organize: effective(aiRoles.organize) };
+  },
+  save_ai_roles: ({ roles }) => Object.assign(aiRoles, roles as typeof aiRoles),
   stream_ai_chat: ({ onEvent }) => stream(onEvent as { id: number }, AI_ANSWER),
   stream_ai_task: ({ request, onEvent }) =>
     stream(onEvent as { id: number }, taskAnswer(request as { kind: string })),
