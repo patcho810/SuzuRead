@@ -80,7 +80,6 @@ const chatContext = computed<ChatContext | null>(() => {
   const manifest = session.manifest;
   if (!manifest) return null;
   return {
-    mode: "translating",
     title: manifest.title,
     sourceLang: manifest.source_lang,
     targetLang: manifest.target_lang,

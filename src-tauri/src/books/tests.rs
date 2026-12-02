@@ -671,6 +671,88 @@ async fn backup_roundtrip_preserves_content_and_private_state_without_overwritin
     cleanup(root, store).await;
 }
 #[tokio::test]
+async fn backup_carries_the_ai_session_in_order() {
+    use crate::db::ai_turns;
+    let (root, store) = store().await;
+    let original = editable_book(&store).await;
+    let manifest = store.manifest(&original.book_id).await.unwrap();
+    let meta = &manifest.chapters[0];
+    let ask = |text: &str| {
+        serde_json::json!({
+            "ask": { "kind": "question", "text": text, "focusSentenceId": null },
+            "chapterFile": meta.file,
+            "position": { "blockId": "b1", "sentenceId": null },
+            "focusTranslation": null,
+            "source": null,
+        })
+        .to_string()
+    };
+    let book = &original.book_id;
+    let first = ai_turns::insert(&store.pool, book, &meta.id, &ask("一"), "r")
+        .await
+        .unwrap();
+    ai_turns::finish(
+        &store.pool,
+        first,
+        "r",
+        "答一 [P1]",
+        "done",
+        Some(r#"{"refs":{"1":"b1"},"finishReason":"stop"}"#),
+    )
+    .await
+    .unwrap();
+    let second = ai_turns::insert(&store.pool, book, &meta.id, &ask("二"), "r")
+        .await
+        .unwrap();
+    ai_turns::finish(&store.pool, second, "r", "半截", "cancelled", None)
+        .await
+        .unwrap();
+    // Still being answered: there is nothing to keep yet.
+    ai_turns::insert(&store.pool, book, &meta.id, &ask("三"), "r")
+        .await
+        .unwrap();
+
+    let bytes = store.backup(book).await.unwrap();
+    let restored = store.restore_backup(bytes.clone()).await.unwrap();
+    let restored_file = store.manifest(&restored.book_id).await.unwrap().chapters[0]
+        .file
+        .clone();
+    let turns = ai_turns::list(&store.pool, &restored.book_id)
+        .await
+        .unwrap();
+    let summary: Vec<_> = turns
+        .iter()
+        .map(|turn| (turn.answer.as_str(), turn.status.as_str()))
+        .collect();
+    assert_eq!(summary, [("答一 [P1]", "done"), ("半截", "cancelled")]);
+    assert!(turns[0].id > second && turns[0].id < turns[1].id);
+    let asked: serde_json::Value = serde_json::from_str(&turns[0].ask_json).unwrap();
+    assert_eq!(asked["chapterFile"], restored_file.as_str());
+    assert_eq!(asked["ask"]["text"], "一");
+    let saved_meta: serde_json::Value =
+        serde_json::from_str(turns[0].meta_json.as_deref().unwrap()).unwrap();
+    assert_eq!(saved_meta["refs"]["1"], "b1");
+    assert_eq!(ai_turns::list(&store.pool, book).await.unwrap().len(), 3);
+
+    // A backup from before the session existed still restores, without one.
+    let older = modify_backup(bytes.clone(), |value| {
+        value.as_object_mut().unwrap().remove("aiTurns");
+    });
+    let older = store.restore_backup(older).await.unwrap();
+    assert!(ai_turns::list(&store.pool, &older.book_id)
+        .await
+        .unwrap()
+        .is_empty());
+    // A turn pointing outside the book fails the restore and leaves no copy behind.
+    let books = store.list().await.unwrap().len();
+    let broken = modify_backup(bytes, |value| {
+        value["aiTurns"][0]["ask"]["chapterFile"] = "missing.json".into()
+    });
+    assert!(store.restore_backup(broken).await.is_err());
+    assert_eq!(store.list().await.unwrap().len(), books);
+    cleanup(root, store).await;
+}
+#[tokio::test]
 async fn invalid_backups_and_database_failure_leave_no_partial_copy() {
     use crate::db::glossaries as g;
     let (root, store) = store().await;

@@ -38,6 +38,7 @@ export function selectedPassage(blocks: Block[], ranges: TextRange[]) {
     text,
     context: before + text + after,
     sourceSentenceId: first.range.sentence_id,
+    endSentenceId: last.range.sentence_id,
     sentence: parts.length === 1 ? first.entry!.sentence : null,
     start: first.range.start,
     end: last.range.end,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseInline, parseRichText } from "./richText";
+import { linkCitations, parseInline, parseRichText } from "./richText";
 
 const text = (value: string) => ({ type: "text", text: value });
 const br = { type: "br" };
@@ -166,5 +166,54 @@ describe("parseInline", () => {
       text("snake_case_name 与 my__var__x"),
     ]);
     expect(parseInline("__粗体__")).toEqual([{ type: "strong", children: [text("粗体")] }]);
+  });
+});
+
+describe("linkCitations", () => {
+  const refs = { "2": "b2", "12": "b12" };
+  const link = (src: string) => linkCitations(parseRichText(src), refs);
+  const cite = (label: string, blockId: string) => ({ type: "cite", label, blockId });
+
+  it("links only labels the answer's map knows", () => {
+    expect(link("见 [P2] 和 [P3]，还有[P12]。")).toEqual([
+      {
+        type: "paragraph",
+        children: [
+          text("见 "),
+          cite("[P2]", "b2"),
+          text(" 和 [P3]，还有"),
+          cite("[P12]", "b12"),
+          text("。"),
+        ],
+      },
+    ]);
+  });
+
+  it("links inside emphasis and nested lists but not inside code", () => {
+    expect(link("- **[P2]**\n  - `[P2]`")).toEqual([
+      {
+        type: "list",
+        ordered: false,
+        start: 1,
+        items: [
+          {
+            children: [{ type: "strong", children: [cite("[P2]", "b2")] }],
+            lists: [
+              {
+                type: "list",
+                ordered: false,
+                start: 1,
+                items: [{ children: [{ type: "code", text: "[P2]" }], lists: [] }],
+              },
+            ],
+          },
+        ],
+      },
+    ]);
+  });
+
+  it("leaves answers without a map untouched", () => {
+    const blocks = parseRichText("[P2]");
+    expect(linkCitations(blocks, {})).toBe(blocks);
   });
 });

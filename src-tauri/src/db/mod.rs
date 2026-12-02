@@ -4,6 +4,7 @@
 //! 迁移文件在 `src-tauri/migrations/`，启动时由 `sqlx::migrate!` 执行。
 
 pub mod ai_services;
+pub mod ai_turns;
 pub mod dictionaries;
 pub mod glossaries;
 pub mod history;

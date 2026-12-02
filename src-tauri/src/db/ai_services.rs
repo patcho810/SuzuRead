@@ -106,16 +106,18 @@ pub async fn save_roles(pool: &SqlitePool, roles: &AiRoles) -> Result<()> {
     Ok(())
 }
 
-/// 把旧版单一配置搬进服务列表（仅当列表为空时），并删除旧记录。
+/// 把旧版单一配置搬进服务列表成为 `default` 服务（排在已有服务之后），并删除旧记录。
 pub async fn migrate_single_config(pool: &SqlitePool, context_chars: u32) -> Result<()> {
     let Some(old) = crate::db::settings::load_ai_settings(pool).await? else {
         return Ok(());
     };
     let mut tx = pool.begin().await?;
-    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM ai_services")
-        .fetch_one(&mut *tx)
-        .await?;
-    if count == 0 && !old.base_url.is_empty() && !old.model.is_empty() {
+    let migrated: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM ai_services WHERE id = ?)")
+            .bind(DEFAULT_SERVICE_ID)
+            .fetch_one(&mut *tx)
+            .await?;
+    if !migrated && !old.base_url.is_empty() && !old.model.is_empty() {
         let service = StoredAiService {
             id: DEFAULT_SERVICE_ID.into(),
             name: old.model.clone(),

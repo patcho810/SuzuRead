@@ -1,5 +1,6 @@
 //! Per-book backups include private editing state; restores always create a new book.
 use super::*;
+use crate::ai::reading;
 use crate::db::{glossaries, progress};
 use srpkg_core::PackageBuilder;
 
@@ -14,6 +15,9 @@ struct BackupState {
     progress: Option<progress::ReadingProgress>,
     glossaries: Vec<glossaries::GlossaryCollection>,
     word_mode: WordMode,
+    /// The reading page's AI session, oldest first. Older backups have none.
+    #[serde(default)]
+    ai_turns: Vec<reading::SavedTurn>,
 }
 
 impl BookStore {
@@ -57,6 +61,7 @@ impl BookStore {
             readings: readings::get(&self.pool, book_id).await?,
             progress: progress::get(&self.pool, book_id).await?,
             word_mode: book.word_mode,
+            ai_turns: reading::export_session(&self.pool, book_id).await?,
             glossaries: workspace
                 .linked_ids
                 .iter()
@@ -235,6 +240,7 @@ impl BookStore {
                 .await?;
             }
         }
+        reading::import_session(&mut tx, id, private.ai_turns, &aliases).await?;
         tx.commit().await?;
         Ok(())
     }

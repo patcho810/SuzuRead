@@ -1,7 +1,9 @@
 // 阅读页的译文编辑：草稿绑定在「章 + 句」上，提交时写回它自己的那一句，
 // 与此后焦点、章节、窗口如何变化无关。写入在这里串行排队，离开页面前可以等它们落盘。
+// 接受 AI 建议也排在同一个队列里，保证它落在读者之前的修改之后。
 import { ref } from "vue";
 import { applyTranslations, type TranslationWrite } from "../../../api/books";
+import type { Translation } from "../../../types/srpkg";
 
 export interface DraftTarget {
   chapterFile: string;
@@ -30,7 +32,7 @@ type ApplyApi = (
 export interface TranslationEditingOptions {
   bookId: () => string;
   /** Mirror a committed text into the chapter on screen, if that chapter is still loaded. */
-  applyLocal: (target: DraftTarget, text: string) => void;
+  applyLocal: (target: DraftTarget, text: string, translator: Translation["translator"]) => void;
   onError?: (message: string) => void;
   api?: ApplyApi;
 }
@@ -44,13 +46,13 @@ export function useTranslationEditing(options: TranslationEditingOptions) {
   const latest = new Map<string, number>();
   const failed = new Map<string, QueuedWrite>();
   let chain: Promise<void> = Promise.resolve();
-  /** During a hand-off (leaving the page or chapter) no new draft may open. */
-  const locked = ref(false);
+  /** Hand-offs in progress (leaving the page or chapter): while any holds, no new draft opens. */
+  const holds = ref(0);
 
   const keyOf = (target: DraftTarget) => `${target.chapterFile}\u0000${target.sentenceId}`;
 
   function start(target: DraftTarget, current: string) {
-    if (locked.value) return;
+    if (holds.value > 0) return;
     commit();
     draft.value = { ...target, key: nextKey++, original: current, text: current };
   }
@@ -73,7 +75,7 @@ export function useTranslationEditing(options: TranslationEditingOptions) {
   }
 
   function save(target: DraftTarget, text: string) {
-    options.applyLocal(target, text);
+    options.applyLocal(target, text, "human");
     const write: QueuedWrite = {
       chapterFile: target.chapterFile,
       blockId: target.blockId,
@@ -104,12 +106,61 @@ export function useTranslationEditing(options: TranslationEditingOptions) {
   }
 
   /**
-   * Hand-off before the chapter or page goes away: blocks new drafts, commits the open one,
-   * retries failed writes once and waits until the queue is empty — including writes that
-   * join it meanwhile. True when everything is saved. Call `release()` afterwards.
+   * Writes an accepted AI suggestion after every write already queued, and only while the
+   * sentence still holds `expected` (the translation the reader compared it with).
+   * `changed`: the translation moved on meanwhile and nothing was written.
+   * `superseded`: the reader edited the sentence again before it was written; their newer
+   * write, queued behind this one, decides what the sentence holds.
+   */
+  function accept(
+    target: DraftTarget,
+    text: string,
+    expected: string,
+  ): Promise<"written" | "changed" | "failed" | "superseded"> {
+    const key = keyOf(target);
+    const seq = nextSeq++;
+    const newer = () => (latest.get(key) ?? 0) > seq;
+    const result = chain.then(async () => {
+      try {
+        const written = await api(options.bookId(), target.chapterFile, [
+          { sentenceId: target.sentenceId, text, translator: "ai", expected },
+        ]);
+        if (newer()) return "superseded" as const;
+        if (!written.includes(target.sentenceId)) return "changed" as const;
+        // It landed on top of every earlier write, so none of those needs a retry any more.
+        latest.set(key, seq);
+        failed.delete(key);
+        options.applyLocal(target, text, "ai");
+        return "written" as const;
+      } catch (cause) {
+        options.onError?.(`保存译文失败：${String(cause)}`);
+        return newer() ? ("superseded" as const) : ("failed" as const);
+      }
+    });
+    chain = result.then(() => undefined);
+    return result;
+  }
+
+  /**
+   * Blocks new drafts until the returned function is called. Each hand-off holds its own pause,
+   * so finishing one (a chapter switch) never resumes editing under another (leaving the page).
+   */
+  function pause(): () => void {
+    holds.value++;
+    let held = true;
+    return () => {
+      if (!held) return;
+      held = false;
+      holds.value--;
+    };
+  }
+
+  /**
+   * Hand-off before the chapter or page goes away (call `pause()` first): commits the open
+   * draft, retries failed writes once and waits until the queue is empty — including writes
+   * that join it meanwhile. True when everything is saved.
    */
   async function settle(): Promise<boolean> {
-    locked.value = true;
     commit();
     for (const write of [...failed.values()]) {
       failed.delete(keyOf(write));
@@ -123,14 +174,15 @@ export function useTranslationEditing(options: TranslationEditingOptions) {
     return failed.size === 0;
   }
 
-  function release() {
-    locked.value = false;
-  }
-
   /** The reader chose to go on without the writes that keep failing. */
   function discardFailed() {
     failed.clear();
   }
 
-  return { draft, start, input, commit, cancel, settle, release, discardFailed };
+  /** Changes whenever a write to the sentence is queued or lands; tells a stale read from a fresh one. */
+  function revision(target: DraftTarget): number {
+    return latest.get(keyOf(target)) ?? 0;
+  }
+
+  return { draft, start, input, commit, cancel, accept, revision, pause, settle, discardFailed };
 }

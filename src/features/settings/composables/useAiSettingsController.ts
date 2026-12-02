@@ -115,13 +115,15 @@ export function useAiSettingsController(api: AiSettingsApi = defaultApi) {
   }
 
   async function save(): Promise<boolean> {
-    if (!draft.value) return false;
+    const submitted = draft.value;
+    if (!submitted) return false;
     saving.value = true;
     error.value = null;
     try {
-      const saved = await api.save(toServiceInput(draft.value));
+      const saved = await api.save(toServiceInput(submitted));
       await refresh();
-      open(draftOf(saved));
+      // Another form may have been opened meanwhile: only the one saved is replaced.
+      if (draft.value === submitted) open(draftOf(saved));
       return true;
     } catch (cause) {
       error.value = `保存失败：${String(cause)}`;
@@ -136,7 +138,8 @@ export function useAiSettingsController(api: AiSettingsApi = defaultApi) {
     try {
       await api.remove(serviceId);
       await refresh();
-      open(services.value.length ? null : newServiceDraft());
+      if (!services.value.length) open(newServiceDraft());
+      else if (draft.value?.id === serviceId) open(null);
       return true;
     } catch (cause) {
       error.value = `删除失败：${String(cause)}`;
@@ -144,12 +147,22 @@ export function useAiSettingsController(api: AiSettingsApi = defaultApi) {
     }
   }
 
+  let rolesVersion = 0;
+  let rolesQueue: Promise<unknown> = Promise.resolve();
+  /** Each choice shows at once and is saved after the ones before it, so none is lost. */
   async function setRole(role: AiRole, serviceId: string) {
     error.value = null;
+    const next = { ...roles.value, [role]: serviceId };
+    const version = ++rolesVersion;
+    roles.value = next;
+    const saving = rolesQueue.then(() => api.saveRoles(next));
+    rolesQueue = saving.catch(() => undefined);
     try {
-      roles.value = await api.saveRoles({ ...roles.value, [role]: serviceId });
+      const saved = await saving;
+      if (version === rolesVersion) roles.value = saved;
     } catch (cause) {
       error.value = `保存用途失败：${String(cause)}`;
+      if (version === rolesVersion) roles.value = await api.getRoles().catch(() => next);
     }
   }
 

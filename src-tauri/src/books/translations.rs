@@ -11,8 +11,9 @@ use srpkg_core::reader::sanitize_entry_name;
 use super::BookStore;
 use crate::{
     db::projects,
+    editor::EditorState,
     error::{AppError, Result},
-    fsutil::{read_json, write_json},
+    fsutil::{read_json, read_optional, write_json},
 };
 
 #[derive(Debug, Clone, Deserialize)]
@@ -55,6 +56,13 @@ impl BookStore {
             projects::touch_updated(&self.pool, &project_id).await?;
         }
         Ok(applied)
+    }
+
+    /// The reader's own translation brief for this book (written on the translate page).
+    pub async fn translation_brief(&self, book_id: &str) -> Result<Option<String>> {
+        let dir = self.content_dir(book_id).await?;
+        let editor: EditorState = read_optional(&dir.join("editor.json")).await?;
+        Ok(Some(editor.translation_brief).filter(|brief| !brief.trim().is_empty()))
     }
 }
 

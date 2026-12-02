@@ -1,12 +1,12 @@
 // AI 对话请求的纯函数：从章节取句子上下文、把界面消息整理成历史、生成展示文案与请求 ID。
 // 不依赖 Vue，便于单测；会话状态机在 composables/useAssistantConversation.ts。
-import type { ChatAsk, ChatMode, ChatTurn, SentenceRef } from "../../../api/ai";
+import type { ChatAsk, ChatTurn, SentenceRef } from "../../../api/ai";
 import type { Block, Sentence } from "../../../types/srpkg";
 
 /** 界面里一条回答的状态。 */
 export type AssistantStatus = "pending" | "streaming" | "done" | "cancelled" | "error";
 
-export interface UserMessage {
+export interface UserMessage<A = ChatAsk> {
   id: number;
   role: "user";
   /** 气泡主文案。 */
@@ -14,7 +14,7 @@ export interface UserMessage {
   /** 随提问附带的原文句子，气泡里以小字引用。 */
   quote: string | null;
   /** 结构化提问，重试与历史复用。 */
-  ask: ChatAsk;
+  ask: A;
 }
 
 export interface AssistantMessage {
@@ -24,9 +24,19 @@ export interface AssistantMessage {
   status: AssistantStatus;
   error: string | null;
   finishReason: string | null;
+  /** 阅读页：这一轮在本书会话里的 id（重试复用同一行）。 */
+  turnId?: number;
+  /** 阅读页：回答里能跳转的段落标签 n → 块 id，与提问时的章节对应。 */
+  refs?: Record<string, string>;
+  /** 阅读页：提问时所在的章节。 */
+  chapterFile?: string;
+  /** 阅读页：已整理进记忆的一轮，按章折叠显示。 */
+  compressed?: boolean;
+  /** 阅读页：回答第一行给出的【译文】，以及它属于哪一句；可以拿去与当前译文对比。 */
+  suggestion?: { sentenceId: string; text: string };
 }
 
-export type ChatMessage = UserMessage | AssistantMessage;
+export type ChatMessage<A = ChatAsk> = UserMessage<A> | AssistantMessage;
 
 /** 送给模型的历史最多保留的问答对数（Rust 侧还会按字数再裁一次）。 */
 export const HISTORY_PAIRS = 6;
@@ -64,13 +74,10 @@ export function buildHistory(messages: ChatMessage[], maxPairs = HISTORY_PAIRS):
 }
 
 /** 用户气泡的展示文案：主文案 + 引用的原文句。 */
-export function describeAsk(ask: ChatAsk, mode: ChatMode): { text: string; quote: string | null } {
+export function describeAsk(ask: ChatAsk): { text: string; quote: string | null } {
   switch (ask.kind) {
     case "sentence":
-      return {
-        text: mode === "translating" ? "给出翻译建议" : "解析这句",
-        quote: ask.sentence.text,
-      };
+      return { text: "给出翻译建议", quote: ask.sentence.text };
     case "word":
       return { text: `「${ask.surface}」在这里是什么意思？`, quote: ask.sentence.text };
     case "question":

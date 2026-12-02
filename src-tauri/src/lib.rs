@@ -47,6 +47,13 @@ pub fn run() {
                 eprintln!("AI settings migration failed: {error}");
             }
 
+            // Answers still streaming when the app last closed will never finish.
+            if let Err(error) =
+                tauri::async_runtime::block_on(db::ai_turns::interrupt_pending(&pool))
+            {
+                eprintln!("marking interrupted AI turns failed: {error}");
+            }
+
             let state = AppState::new(pool, &app_data_dir)
                 .expect("failed to initialize dictionary manager");
             // Libraries from before the unified book model are upgraded once, here.
@@ -77,6 +84,10 @@ pub fn run() {
             commands::ai::stream_ai_chat,
             commands::ai::cancel_ai_chat,
             commands::ai::stream_ai_task,
+            commands::ai::stream_reading_chat,
+            commands::ai::retry_reading_turn,
+            commands::ai::load_ai_session,
+            commands::ai::clear_ai_session,
             commands::dictionary::list_dictionary_resources,
             commands::dictionary::get_language_capabilities,
             commands::dictionary::install_local_dictionary,

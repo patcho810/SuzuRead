@@ -1,36 +1,53 @@
 <script setup lang="ts">
-// AI 对话面板：气泡流 + 当前句卡片 + 提问框。状态全部来自上层的 useAssistantConversation，
+// AI 对话面板：气泡流 + 当前句卡片 + 提问框。状态全部来自上层的对话 composable
+// （翻译页 useAssistantConversation、阅读页 useReadingConversation），
 // 本组件只负责展示与把操作经事件回抛。回答用 RichText 渲染安全 Markdown 子集。
-import { computed, nextTick, onMounted, ref, watch } from "vue";
-import { ArrowUp, RotateCcw, Sparkles, Square, Trash2, X } from "@lucide/vue";
-import type { SentenceRef } from "../../../api/ai";
+import { computed, nextTick, onMounted, reactive, ref, watch } from "vue";
 import {
-  MAX_QUESTION_CHARS,
-  type AiAvailability,
-  type ChatMessage,
-} from "../composables/useAssistantConversation";
+  ArrowUp,
+  ChevronRight,
+  GitCompareArrows,
+  RotateCcw,
+  Sparkles,
+  Square,
+  Trash2,
+  X,
+} from "@lucide/vue";
+import { MAX_QUESTION_CHARS } from "../composables/useAssistantConversation";
+import type { AiAvailability } from "../composables/useChatStream";
+import type { AssistantMessage, ChatMessage } from "../model/chatRequest";
 import RichText from "./RichText.vue";
 
 const props = withDefaults(
   defineProps<{
-    messages: ChatMessage[];
+    messages: ChatMessage<unknown>[];
     availability: AiAvailability;
     busy: boolean;
     canAsk: boolean;
-    focus?: SentenceRef | null;
+    focus?: { text: string } | null;
     focusActionLabel?: string;
     emptyHint?: string;
     closable?: boolean;
+    /** 已压缩轮次折叠条上的章节名。 */
+    chapterLabel?: (chapterFile: string) => string;
+    /** 回答里的【译文】建议能否拿去对比（书有可编辑的译文时）。 */
+    canCompare?: boolean;
   }>(),
   {
     focus: null,
     focusActionLabel: "解析这句",
     emptyHint: "点击正文里的句子设为当前句，再点「解析这句」；也可以直接输入问题。",
     closable: true,
+    chapterLabel: (chapterFile: string) => chapterFile,
+    canCompare: false,
   },
 );
 
 const emit = defineEmits<{
+  /** 点了回答里的段落引用：跳到提问时那一章的这一段。 */
+  (e: "cite", blockId: string, chapterFile: string): void;
+  /** 回答带着【译文】建议：到那一句的译文框上对比。 */
+  (e: "compare", reply: AssistantMessage): void;
   (e: "ask", text: string): void;
   (e: "ask-focus"): void;
   (e: "clear-focus"): void;
@@ -47,6 +64,42 @@ const streamEl = ref<HTMLElement | null>(null);
 const pinned = ref(true);
 
 const lastMessage = computed(() => props.messages[props.messages.length - 1]);
+
+type FoldRow = { kind: "fold"; key: string; label: string; turns: number; open: boolean };
+type Row = FoldRow | { kind: "message"; key: number; item: ChatMessage<unknown> };
+
+/** 展开了的折叠条，按它第一条消息的 id 记。 */
+const openFolds = reactive(new Set<string>());
+
+/** 已整理进记忆的轮次，同一章连续的几轮折叠成一条，可以展开往回翻。 */
+const rows = computed(() => {
+  const result: Row[] = [];
+  let fold: FoldRow | null = null;
+  let foldChapter = "";
+  props.messages.forEach((item, index) => {
+    const reply = item.role === "user" ? props.messages[index + 1] : item;
+    if (reply?.role !== "assistant" || !reply.compressed) {
+      fold = null;
+      result.push({ kind: "message", key: item.id, item });
+      return;
+    }
+    const chapter = reply.chapterFile ?? "";
+    if (!fold || foldChapter !== chapter) {
+      const key = `fold-${item.id}`;
+      const label = props.chapterLabel(chapter);
+      fold = { kind: "fold", key, label, turns: 0, open: openFolds.has(key) };
+      foldChapter = chapter;
+      result.push(fold);
+    }
+    if (item.role === "user") fold.turns += 1;
+    if (fold.open) result.push({ kind: "message", key: item.id, item });
+  });
+  return result;
+});
+
+function toggleFold(key: string) {
+  if (!openFolds.delete(key)) openFolds.add(key);
+}
 const canRetry = computed(
   () =>
     !props.busy &&
@@ -64,6 +117,10 @@ function submit() {
   if (props.busy || !text || !props.canAsk) return;
   emit("ask", text);
   draft.value = "";
+}
+
+function onCite(item: ChatMessage<unknown>, blockId: string) {
+  if (item.role === "assistant" && item.chapterFile) emit("cite", blockId, item.chapterFile);
 }
 
 function onScroll() {
@@ -143,32 +200,61 @@ onMounted(scrollToBottom);
         <p>{{ emptyHint }}</p>
       </div>
 
-      <template v-for="item in messages" :key="item.id">
-        <div v-if="item.role === 'user'" class="bubble bubble--user">
-          <div class="bubble-content">{{ item.text }}</div>
-          <blockquote v-if="item.quote" class="bubble-quote">{{ item.quote }}</blockquote>
+      <template v-for="row in rows" :key="row.key">
+        <button
+          v-if="row.kind === 'fold'"
+          type="button"
+          class="fold-bar"
+          :aria-expanded="row.open"
+          @click="toggleFold(row.key)"
+        >
+          <ChevronRight :size="13" class="fold-bar__icon" :class="{ 'is-open': row.open }" />
+          {{ row.label }} · 已整理进记忆 · {{ row.turns }} 轮
+        </button>
+        <div v-else-if="row.item.role === 'user'" class="bubble bubble--user">
+          <div class="bubble-content">{{ row.item.text }}</div>
+          <blockquote v-if="row.item.quote" class="bubble-quote">{{ row.item.quote }}</blockquote>
         </div>
 
         <div
           v-else
           class="bubble bubble--assistant"
-          :class="{ 'bubble--error': item.status === 'error' }"
-          :aria-busy="item.status === 'pending' || item.status === 'streaming'"
+          :class="{ 'bubble--error': row.item.status === 'error' }"
+          :aria-busy="row.item.status === 'pending' || row.item.status === 'streaming'"
         >
-          <div v-if="item.status === 'pending'" class="typing" role="status" aria-label="正在思考">
+          <div
+            v-if="row.item.status === 'pending'"
+            class="typing"
+            role="status"
+            aria-label="正在思考"
+          >
             <span /><span /><span />
           </div>
-          <RichText v-if="item.text" :text="item.text" />
-          <p v-if="item.status === 'error'" class="bubble-note bubble-note--error">
-            {{ item.error }}
+          <RichText
+            v-if="row.item.text"
+            :text="row.item.text"
+            :refs="row.item.refs"
+            @cite="(blockId: string) => onCite(row.item, blockId)"
+          />
+          <p v-if="row.item.status === 'error'" class="bubble-note bubble-note--error">
+            {{ row.item.error }}
           </p>
-          <p v-else-if="item.status === 'cancelled'" class="bubble-note">已停止</p>
+          <p v-else-if="row.item.status === 'cancelled'" class="bubble-note">已停止</p>
           <p
-            v-else-if="item.status === 'done' && item.finishReason === 'length'"
+            v-else-if="row.item.status === 'done' && row.item.finishReason === 'length'"
             class="bubble-note"
           >
             回答达到长度上限，可能不完整。
           </p>
+          <button
+            v-if="canCompare && row.item.status === 'done' && row.item.suggestion"
+            type="button"
+            class="compare-btn"
+            title="在那一句的译文框上与当前译文对比"
+            @click="emit('compare', row.item)"
+          >
+            <GitCompareArrows :size="13" />对比
+          </button>
         </div>
       </template>
 
@@ -442,6 +528,52 @@ onMounted(scrollToBottom);
     opacity: 0.9;
     transform: translateY(-2px);
   }
+}
+
+.fold-bar {
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px dashed var(--r-border);
+  border-radius: var(--radius-sm);
+  padding: 5px 8px;
+  color: var(--r-text-faint);
+  background: transparent;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.fold-bar:hover {
+  color: var(--r-text-dim);
+}
+
+.fold-bar__icon {
+  flex: none;
+  transition: transform var(--transition-base);
+}
+
+.fold-bar__icon.is-open {
+  transform: rotate(90deg);
+}
+
+.compare-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 8px;
+  border: 1px solid color-mix(in srgb, var(--r-accent) 35%, transparent);
+  border-radius: var(--radius-sm);
+  padding: 3px 9px;
+  color: var(--r-accent);
+  background: transparent;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.compare-btn:hover {
+  background: color-mix(in srgb, var(--r-accent) 10%, transparent);
 }
 
 .retry-btn {

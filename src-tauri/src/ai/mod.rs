@@ -4,13 +4,15 @@
 //! API Key 按服务存系统 keyring；前端只拿到 `hasApiKey`。
 //! 对话经 Tauri Channel 推送 [`ChatChunk`]，每个请求恰好以一个终止事件结束。
 
+mod context;
 mod openai_compatible;
 pub mod prompt;
+pub mod reading;
 mod sse;
 pub mod tasks;
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     sync::{Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
@@ -47,6 +49,8 @@ pub struct AiService {
     client: reqwest::Client,
     /// 进行中的对话：request_id → 取消令牌。锁只在同步代码里短暂持有，不跨 await。
     chats: Mutex<HashMap<String, CancellationToken>>,
+    /// 阅读页会话的清空次数，让清空之前开始的提问不能在清空之后入库。
+    sessions: reading::Sessions,
 }
 
 /// 流式对话推给前端的事件。每个请求以恰好一个 `done` / `cancelled` / `error` 结束。
@@ -57,10 +61,23 @@ pub struct AiService {
     rename_all_fields = "camelCase"
 )]
 pub enum ChatChunk {
-    Delta { text: String },
-    Done { finish_reason: Option<String> },
+    /// 阅读页问答开始时先推送：这一轮在会话里的 id（用于重试、显示引用）。
+    Turn {
+        turn_id: i64,
+    },
+    Delta {
+        text: String,
+    },
+    Done {
+        finish_reason: Option<String>,
+        /// 阅读页问答：回答里能跳转的段落标签 n → 块 id。
+        #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+        refs: BTreeMap<u32, String>,
+    },
     Cancelled,
-    Error { message: String },
+    Error {
+        message: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -123,6 +140,7 @@ impl AiService {
         Ok(Self {
             client,
             chats: Mutex::new(HashMap::new()),
+            sessions: reading::Sessions::default(),
         })
     }
 
@@ -148,37 +166,39 @@ impl AiService {
         } else {
             Some(find_service(pool, &service.id).await?)
         };
-        let had_key_auth = existing.is_some_and(|old| !old.connection.no_auth);
-
-        let has_api_key = if service.connection.no_auth {
-            if had_key_auth {
-                delete_api_key(&service.id).await?;
-            }
-            false
-        } else if let Some(api_key) = submitted_key {
-            set_api_key(&service.id, api_key).await?;
-            true
-        } else {
-            had_key_auth && read_api_key(&service.id).await?.is_some()
-        };
-
-        if !service.connection.no_auth && !has_api_key {
-            return Err(AppError::Other(
-                "API Key 尚未保存；请输入 Key，或启用“无需鉴权”".into(),
-            ));
+        let moves_host = existing.as_ref().is_some_and(|old| {
+            !same_origin(&old.connection.base_url, &service.connection.base_url)
+        });
+        let old_key_auth = existing.filter(|old| !old.connection.no_auth);
+        let needs_key = !service.connection.no_auth;
+        if needs_key && submitted_key.is_none() {
+            reusable_key(old_key_auth.as_ref(), &service).await?;
         }
 
+        // Moving to another host: whatever key is stored for this service goes first, so
+        // no failure below can ever leave it paired with the new address.
+        if moves_host {
+            delete_api_key(&service.id).await?;
+        }
+        // Otherwise credentials change only after the configuration is saved, so a failed
+        // save never leaves a service that needs a key without one.
         ai_services::upsert(pool, &service).await?;
-        Ok(AiServiceView::new(service, has_api_key))
+        match submitted_key.filter(|_| needs_key) {
+            Some(api_key) => set_api_key(&service.id, api_key).await?,
+            None if !needs_key && old_key_auth.is_some() => delete_api_key(&service.id).await?,
+            None => {}
+        }
+        Ok(AiServiceView::new(service, needs_key))
     }
 
     /// 删除服务及其 Key；指向它的用途会回落到列表里第一个服务。
     pub async fn delete_service(&self, pool: &SqlitePool, id: &str) -> Result<()> {
         let service = find_service(pool, id).await?;
+        ai_services::delete(pool, id).await?;
         if !service.connection.no_auth {
             delete_api_key(&service.id).await?;
         }
-        ai_services::delete(pool, id).await
+        Ok(())
     }
 
     /// 每种用途实际会用的服务 id（没有任何服务时为空）。
@@ -199,23 +219,29 @@ impl AiService {
     }
 
     /// 用表单草稿测试连接，不保存。
-    pub async fn test_service(&self, input: AiServiceInput) -> Result<AiConnectionTestResult> {
+    pub async fn test_service(
+        &self,
+        pool: &SqlitePool,
+        input: AiServiceInput,
+    ) -> Result<AiConnectionTestResult> {
         let (service, submitted_key) = normalize_input(input)?;
         let api_key = if service.connection.no_auth {
             None
         } else if let Some(api_key) = submitted_key {
             Some(api_key)
-        } else if service.id.is_empty() {
-            None
         } else {
-            read_api_key(&service.id).await?
+            let saved = match service.id.as_str() {
+                "" => None,
+                id => Some(find_service(pool, id).await?),
+            };
+            Some(
+                reusable_key(
+                    saved.filter(|old| !old.connection.no_auth).as_ref(),
+                    &service,
+                )
+                .await?,
+            )
         };
-
-        if !service.connection.no_auth && api_key.is_none() {
-            return Err(AppError::Other(
-                "没有可用于测试的 API Key；请输入 Key，或启用“无需鉴权”".into(),
-            ));
-        }
 
         openai_compatible::test_connection(&self.client, &service.connection, api_key.as_deref())
             .await
@@ -263,7 +289,10 @@ impl AiService {
             Err(error) => Err(error),
         };
         let terminal = match result {
-            Ok(StreamEnd::Finished { finish_reason }) => ChatChunk::Done { finish_reason },
+            Ok(StreamEnd::Finished { finish_reason }) => ChatChunk::Done {
+                finish_reason,
+                refs: BTreeMap::new(),
+            },
             Ok(StreamEnd::Cancelled) => ChatChunk::Cancelled,
             Ok(StreamEnd::Disconnected) => return,
             Err(error) => ChatChunk::Error {
@@ -293,17 +322,34 @@ impl AiService {
         emit: &mut impl FnMut(ChatChunk) -> bool,
     ) -> Result<StreamEnd> {
         let registration = self.register_chat(request_id)?;
-        let (stored, api_key) = saved_credentials(pool, role).await?;
+        let (service, api_key) = saved_credentials(pool, role).await?;
+        self.stream_registered(
+            &registration,
+            &service,
+            api_key.as_deref(),
+            messages,
+            |text| emit(ChatChunk::Delta { text }),
+        )
+        .await
+    }
+
+    /// 用已登记的请求和选好的服务发送 `messages`，正文增量交给 `on_delta`。
+    async fn stream_registered(
+        &self,
+        registration: &ChatRegistration<'_>,
+        service: &StoredAiService,
+        api_key: Option<&str>,
+        messages: &[prompt::PromptMessage],
+        on_delta: impl FnMut(String) -> bool,
+    ) -> Result<StreamEnd> {
         let stream_request = ChatStreamRequest {
-            settings: &stored,
-            api_key: api_key.as_deref(),
+            settings: &service.connection,
+            api_key,
             messages,
             idle_timeout: CHAT_IDLE_TIMEOUT,
         };
-        openai_compatible::stream_chat(&self.client, &stream_request, &registration.token, |text| {
-            emit(ChatChunk::Delta { text })
-        })
-        .await
+        openai_compatible::stream_chat(&self.client, &stream_request, &registration.token, on_delta)
+            .await
     }
 
     fn register_chat(&self, request_id: &str) -> Result<ChatRegistration<'_>> {
@@ -378,6 +424,37 @@ fn resolve_role<'a>(
         .or_else(|| services.first())
 }
 
+/// 表单没填 Key 时沿用已保存的 Key。地址换了主机就不再沿用：旧 Key 不该发给另一家服务。
+async fn reusable_key(saved: Option<&StoredAiService>, draft: &StoredAiService) -> Result<String> {
+    let Some(saved) = saved else {
+        return Err(AppError::Other(
+            "API Key 尚未保存；请输入 Key，或启用“无需鉴权”".into(),
+        ));
+    };
+    if !same_origin(&saved.connection.base_url, &draft.connection.base_url) {
+        return Err(AppError::Other(
+            "服务地址换了主机，请重新输入这个服务的 API Key".into(),
+        ));
+    }
+    read_api_key(&saved.id)
+        .await?
+        .ok_or_else(|| AppError::Other("API Key 尚未保存；请输入 Key，或启用“无需鉴权”".into()))
+}
+
+/// 协议、主机和端口都相同。
+fn same_origin(a: &str, b: &str) -> bool {
+    let origin = |url: &str| {
+        reqwest::Url::parse(url).ok().map(|url| {
+            (
+                url.scheme().to_owned(),
+                url.host_str().map(str::to_ascii_lowercase),
+                url.port_or_known_default(),
+            )
+        })
+    };
+    matches!((origin(a), origin(b)), (Some(a), Some(b)) if a == b)
+}
+
 async fn find_service(pool: &SqlitePool, id: &str) -> Result<StoredAiService> {
     ai_services::list(pool)
         .await?
@@ -390,7 +467,7 @@ async fn find_service(pool: &SqlitePool, id: &str) -> Result<StoredAiService> {
 async fn saved_credentials(
     pool: &SqlitePool,
     role: AiRole,
-) -> Result<(StoredAiSettings, Option<String>)> {
+) -> Result<(StoredAiService, Option<String>)> {
     let services = ai_services::list(pool).await?;
     let roles = ai_services::load_roles(pool).await?;
     let Some(service) = resolve_role(&services, &roles, role) else {
@@ -399,10 +476,10 @@ async fn saved_credentials(
         ));
     };
     if service.connection.no_auth {
-        return Ok((service.connection.clone(), None));
+        return Ok((service.clone(), None));
     }
     match read_api_key(&service.id).await? {
-        Some(api_key) => Ok((service.connection.clone(), Some(api_key))),
+        Some(api_key) => Ok((service.clone(), Some(api_key))),
         None => Err(AppError::Other(format!(
             "服务「{}」尚未保存 API Key：请在「设置 → AI 服务」填写，或启用「无需鉴权」",
             service.name
@@ -557,6 +634,26 @@ mod tests {
     }
 
     #[test]
+    fn a_saved_key_follows_only_the_same_host() {
+        assert!(same_origin(
+            "https://api.example.com/v1",
+            "https://API.example.com:443/v2"
+        ));
+        assert!(!same_origin(
+            "https://api.example.com/v1",
+            "https://other.example.com/v1"
+        ));
+        assert!(!same_origin(
+            "http://localhost:8080/v1",
+            "http://localhost:8081/v1"
+        ));
+        assert!(!same_origin(
+            "http://api.example.com/v1",
+            "https://api.example.com/v1"
+        ));
+    }
+
+    #[test]
     fn default_service_keeps_the_old_keyring_account() {
         assert_eq!(keyring_account("default"), "openai-compatible-api-key");
         assert_eq!(keyring_account("abc"), "ai-service:abc");
@@ -610,11 +707,11 @@ mod tests {
         assert_eq!(roles.chat.as_deref(), Some(first.id.as_str()));
         assert_eq!(roles.organize.as_deref(), Some(second.id.as_str()));
         let (used, _) = saved_credentials(&pool, AiRole::Organize).await.unwrap();
-        assert_eq!(used.model, "small");
+        assert_eq!(used.connection.model, "small");
 
         service.delete_service(&pool, &second.id).await.unwrap();
         let (used, _) = saved_credentials(&pool, AiRole::Organize).await.unwrap();
-        assert_eq!(used.model, "bigger");
+        assert_eq!(used.connection.model, "bigger");
     }
 
     #[tokio::test]
@@ -651,6 +748,35 @@ mod tests {
         assert_eq!(settings::load_ai_settings(&pool).await.unwrap(), None);
     }
 
+    #[tokio::test]
+    async fn the_old_configuration_survives_a_service_added_before_it_migrated() {
+        let pool = settings_pool(None).await;
+        let old = StoredAiSettings {
+            base_url: "https://example.com/v1".into(),
+            model: "old-model".into(),
+            no_auth: false,
+        };
+        settings::save_ai_settings(&pool, &old).await.unwrap();
+        // A failed migration at startup let the user add a service first.
+        let added = AiService::new()
+            .unwrap()
+            .save_service(&pool, input(None, "http://new.test/v1", "new"))
+            .await
+            .unwrap();
+
+        ai_services::migrate_single_config(&pool, DEFAULT_CONTEXT_CHARS)
+            .await
+            .unwrap();
+        let ids: Vec<String> = ai_services::list(&pool)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|service| service.id)
+            .collect();
+        assert_eq!(ids, [added.id, DEFAULT_SERVICE_ID.to_owned()]);
+        assert_eq!(settings::load_ai_settings(&pool).await.unwrap(), None);
+    }
+
     #[test]
     fn serializes_chunks_as_tagged_camel_case() {
         let cases = [
@@ -661,10 +787,22 @@ mod tests {
             (
                 ChatChunk::Done {
                     finish_reason: Some("stop".into()),
+                    refs: BTreeMap::new(),
                 },
                 json!({ "kind": "done", "finishReason": "stop" }),
             ),
+            (
+                ChatChunk::Done {
+                    finish_reason: None,
+                    refs: BTreeMap::from([(3, "b3".to_owned())]),
+                },
+                json!({ "kind": "done", "finishReason": null, "refs": { "3": "b3" } }),
+            ),
             (ChatChunk::Cancelled, json!({ "kind": "cancelled" })),
+            (
+                ChatChunk::Turn { turn_id: 7 },
+                json!({ "kind": "turn", "turnId": 7 }),
+            ),
             (
                 ChatChunk::Error {
                     message: "失败".into(),
@@ -758,7 +896,8 @@ mod tests {
                     text: "你好".into()
                 },
                 ChatChunk::Done {
-                    finish_reason: Some("stop".into())
+                    finish_reason: Some("stop".into()),
+                    refs: BTreeMap::new(),
                 },
             ]
         );

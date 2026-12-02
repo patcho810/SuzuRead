@@ -1,6 +1,12 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, toRef, watch } from "vue";
-import { onBeforeRouteLeave, useRoute, useRouter } from "vue-router";
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, toRef, watch } from "vue";
+import {
+  onBeforeRouteLeave,
+  onBeforeRouteUpdate,
+  useRoute,
+  useRouter,
+  type RouteLocationNormalized,
+} from "vue-router";
 import { NEmpty, NSpin, NDrawer, NDrawerContent, useDialog, useMessage } from "naive-ui";
 import DictionaryPanel from "../components/DictionaryPanel.vue";
 import { getBook, setBookWordMode, type BookRecord, type WordMode } from "../../../api/books";
@@ -24,8 +30,7 @@ import { useCloseGuard } from "../../../composables/closeGuards";
 import WordLookupPopover from "../components/WordLookupPopover.vue";
 import AiChat from "../../assistant/components/AiChat.vue";
 import { useChapter } from "../composables/useChapter";
-import { useAssistantConversation } from "../../assistant/composables/useAssistantConversation";
-import { toSentenceRef } from "../../assistant/model/chatRequest";
+import { useReadingConversation, type ReadingPlace } from "../composables/useReadingConversation";
 import { useDictionaryLookup } from "../composables/useDictionaryLookup";
 import { useRuntimeTokenization } from "../composables/useRuntimeTokenization";
 import { withoutTokens } from "../model/withoutTokens";
@@ -33,7 +38,6 @@ import { useReadingProgress } from "../composables/useReadingProgress";
 import { useReadingTypographyStore } from "../../../stores/readingTypography";
 import { useReaderPanelsStore } from "../stores/readerPanels";
 import { useReadingPalette } from "../../../theme/useReadingPalette";
-import type { ChatContext } from "../../../api/ai";
 import type { TokenAnchor } from "../types";
 import type { Sentence, Token } from "../../../types/srpkg";
 import type { TextLocation, TextRange } from "../../../types/layout";
@@ -43,8 +47,9 @@ import { loadChapter } from "../../../api/package";
 import type { HistorySource } from "../../../api/history";
 import { historyLocation } from "../../history/historyLocation";
 import { selectedPassage } from "../model/selectedPassage";
+import { diffTranslation } from "../model/suggestion";
+import type { AssistantMessage } from "../../assistant/model/chatRequest";
 import GlossaryManager from "../../glossaries/GlossaryManager.vue";
-import { useGlossaries } from "../../glossaries/useGlossaries";
 
 // 路由按 fullPath 重新挂载，本组件一次挂载只对应一本书。
 const props = defineProps<{ libraryId: string }>();
@@ -73,7 +78,6 @@ const drawer = ref<"glossary" | "dictionary" | "search" | null>(null);
 const book = ref<BookRecord | null>(null);
 const wordMode = ref<WordMode>("sentence");
 const modeSaving = ref(false);
-const glossaries = useGlossaries(toRef(props, "libraryId"));
 
 const {
   manifest,
@@ -121,12 +125,9 @@ const editableTarget = computed(() =>
 );
 const editing = useTranslationEditing({
   bookId: () => props.libraryId,
-  applyLocal: (target, text) => {
-    if (target.chapterFile !== currentChapterFile.value) return;
-    const sentence = chapter.value?.blocks
-      .find((block) => block.id === target.blockId)
-      ?.sentences.find((item) => item.id === target.sentenceId);
-    if (sentence) sentence.translation = text.trim() ? { text, translator: "human" } : null;
+  applyLocal: (target, text, translator) => {
+    const sentence = loadedSentence(target);
+    if (sentence) sentence.translation = text.trim() ? { text, translator } : null;
   },
   onError: (msg) => message.error(msg),
 });
@@ -187,11 +188,12 @@ watch([() => editableTarget.value?.sentence.id, currentChapterFile, translationO
 /**
  * Before this chapter or page goes away: save every edit, or let the reader choose between
  * staying to retry and going on without the failed edits. Editing stays paused when the reader
- * goes on — the router may still be loading the next page — and resumes only when they stay;
- * whoever goes on releases it once the move is done or has failed.
+ * goes on — the router may still be loading the next page — so this returns the pause for the
+ * caller to release once the move is done or has failed; null means the reader stays.
  */
-async function handOff(goLabel: string): Promise<boolean> {
-  if (await editing.settle()) return true;
+async function handOff(goLabel: string): Promise<(() => void) | null> {
+  const release = editing.pause();
+  if (await editing.settle()) return release;
   const go = await new Promise<boolean>((resolve) => {
     dialog.warning({
       title: "译文未能保存",
@@ -205,43 +207,229 @@ async function handOff(goLabel: string): Promise<boolean> {
       onEsc: () => resolve(false),
     });
   });
-  if (go) editing.discardFailed();
-  else editing.release();
-  return go;
+  if (go) {
+    editing.discardFailed();
+    return release;
+  }
+  release();
+  return null;
 }
 
-onBeforeRouteLeave(() => handOff("离开"));
-// A navigation that still fails after the guard let it through must not leave editing paused.
-const stopAfterEach = router.afterEach((_to, _from, failure) => {
-  if (failure) editing.release();
+/** Pauses held by navigations that passed the guard but have not finished, by destination. */
+const leaving = new Map<RouteLocationNormalized, () => void>();
+async function guardLeave(to: RouteLocationNormalized): Promise<boolean> {
+  const release = await handOff("离开");
+  if (!release) return false;
+  leaving.set(to, release);
+  return true;
+}
+onBeforeRouteLeave(guardLeave);
+// The page is keyed by the full path: another book or position here also replaces this page.
+onBeforeRouteUpdate(guardLeave);
+// A navigation that still fails after the guard let it through must not leave editing paused;
+// each one releases only its own pause.
+const stopAfterEach = router.afterEach((to, _from, failure) => {
+  const release = leaving.get(to);
+  leaving.delete(to);
+  if (failure) release?.();
 });
-onBeforeUnmount(stopAfterEach);
-useCloseGuard(() => handOff("关闭"));
+// A destination page that fails to load ends the navigation here instead of in afterEach.
+const stopOnError = router.onError((_error, to) => {
+  leaving.get(to)?.();
+  leaving.delete(to);
+});
+onBeforeUnmount(() => {
+  stopAfterEach();
+  stopOnError();
+});
+useCloseGuard(async () => (await handOff("关闭")) !== null);
 
-const chatContext = computed<ChatContext | null>(() => {
-  const current = manifest.value;
-  if (!current) return null;
+// ---- AI 对话：本书一份存档的会话；正文、术语、历史都由 Rust 按位置读取 ----
+/** 读者此刻所在：当前句（没有时是焦点块），以及这一句译文框里还没提交的草稿。 */
+function readingPlace(): ReadingPlace | null {
+  const chapterFile = currentChapterFile.value;
+  if (!chapterFile || chapterLoading.value) return null;
+  const sentence = focusedSentence.value;
+  const owner =
+    sentence && blocks.value.find((block) => block.sentences.some((s) => s.id === sentence.id));
+  const blockId = owner?.id ?? readingFocus.value?.blockId ?? blocks.value[0]?.id;
+  if (!blockId) return null;
+  const draft = editing.draft.value;
+  const drafted =
+    draft && sentence && draft.chapterFile === chapterFile && draft.sentenceId === sentence.id;
   return {
-    mode: "reading",
-    title: current.title,
-    sourceLang: current.source_lang,
-    targetLang: current.target_lang,
-    chapterTitle: selectedChapterMeta.value?.title ?? null,
-    glossary: glossaries.resolved.value.entries.map((entry) => ({
-      term: entry.term,
-      reading: entry.reading ?? null,
-      gloss: entry.gloss || entry.note || "",
-      note: entry.note ?? null,
-    })),
+    chapterFile,
+    position: { blockId, sentenceId: owner ? sentence.id : null },
+    focusTranslation: drafted ? draft.text : null,
+  };
+}
+const conversation = useReadingConversation({
+  bookId: () => props.libraryId,
+  place: readingPlace,
+  onAnswered: (question, reply) => {
+    if (question.kind !== "improve" || !reply.chapterFile) return;
+    // The reader asked for this one, so the comparison shows up by itself.
+    if (reply.suggestion) showSuggestion(reply.chapterFile, reply.suggestion);
+    else message.warning("AI 没有按格式给出译文，回答见左侧对话。");
+  },
+});
+void conversation.load().catch((cause) => message.error(`读取对话记录失败：${String(cause)}`));
+
+function askFocus() {
+  const sentence = focusedSentence.value;
+  if (sentence) conversation.ask({ kind: "sentence", sentenceId: sentence.id }, sentence.text);
+}
+
+function askQuestion(text: string) {
+  const focus = focusedSentence.value;
+  conversation.ask(
+    { kind: "question", text, focusSentenceId: focus?.id ?? null },
+    focus?.text ?? null,
+  );
+}
+
+function clearConversation() {
+  dialog.warning({
+    title: "清空对话",
+    content: "删除这本书的全部 AI 对话记录，不能撤销。",
+    positiveText: "清空",
+    negativeText: "取消",
+    onPositiveClick: () =>
+      conversation.clear().catch((cause) => message.error(`清空对话失败：${String(cause)}`)),
+  });
+}
+
+// ---- AI 译文建议：按「章 + 句」记在页面内存里，一句一条；在那一句的译文框上与当前译文对比 ----
+const suggestions = reactive(new Map<string, string>());
+const suggestionKey = (chapterFile: string, sentenceId: string) =>
+  `${chapterFile}\u0000${sentenceId}`;
+
+function showSuggestion(chapterFile: string, suggestion: { sentenceId: string; text: string }) {
+  suggestions.set(suggestionKey(chapterFile, suggestion.sentenceId), suggestion.text);
+}
+
+/** The sentence in the chapter on screen, when `target` belongs to it. */
+function loadedSentence(target: { chapterFile: string; blockId: string; sentenceId: string }) {
+  if (target.chapterFile !== currentChapterFile.value) return null;
+  return (
+    chapter.value?.blocks
+      .find((block) => block.id === target.blockId)
+      ?.sentences.find((item) => item.id === target.sentenceId) ?? null
+  );
+}
+
+/** The suggestion for the editable sentence, compared with its current translation. */
+const shownSuggestion = computed(() => {
+  const target = editableTarget.value;
+  if (!target || noteDraft.value) return null;
+  const chapterFile = currentChapterFile.value;
+  const text = suggestions.get(suggestionKey(chapterFile, target.sentence.id));
+  if (text === undefined) return null;
+  const current = target.sentence.translation?.text ?? "";
+  const lang = manifest.value?.target_lang ?? "";
+  return {
+    target: { chapterFile, blockId: target.blockId, sentenceId: target.sentence.id },
+    text,
+    current,
+    parts: diffTranslation(current, text, lang),
   };
 });
-const focusRef = computed(() =>
-  focusedSentence.value ? toSentenceRef(blocks.value, focusedSentence.value) : null,
-);
-const conversation = useAssistantConversation({
-  context: () => chatContext.value,
-  focus: () => focusRef.value,
-});
+const canImprove = computed(() => conversation.canAsk.value && !conversation.busy.value);
+
+function askImprove() {
+  const target = editableTarget.value;
+  if (!target) return;
+  panels.prefs.aiOpen = true;
+  conversation.ask({ kind: "improve", sentenceId: target.sentence.id }, target.sentence.text);
+}
+
+/** 「接受」：只在当前译文仍是对比时那一版时写入；已经变了就按新的译文重新对比。 */
+async function acceptSuggestion() {
+  const shown = shownSuggestion.value;
+  if (!shown) return;
+  const key = suggestionKey(shown.target.chapterFile, shown.target.sentenceId);
+  suggestions.delete(key);
+  const result = await editing.accept(shown.target, shown.text, shown.current);
+  if (result === "written" || result === "superseded") return;
+  if (!suggestions.has(key)) suggestions.set(key, shown.text);
+  if (result !== "changed") return;
+  const revision = editing.revision(shown.target);
+  try {
+    const fresh = await loadChapter(props.libraryId, shown.target.chapterFile);
+    // 读取期间读者又改了这一句：屏幕上的就是最新的，读到的已经过时。
+    if (editing.revision(shown.target) !== revision) return;
+    const saved = fresh.blocks
+      .find((block) => block.id === shown.target.blockId)
+      ?.sentences.find((item) => item.id === shown.target.sentenceId);
+    const sentence = loadedSentence(shown.target);
+    if (sentence && saved) sentence.translation = saved.translation;
+    message.info("这一句的译文已经变了，已按现在的译文重新对比。");
+  } catch (cause) {
+    message.error(`读取译文失败：${String(cause)}`);
+  }
+}
+
+function discardSuggestion() {
+  const shown = shownSuggestion.value;
+  if (shown) suggestions.delete(suggestionKey(shown.target.chapterFile, shown.target.sentenceId));
+}
+
+/** 点了建议文字：在建议的基础上修改，提交时算读者自己的译文。 */
+function editSuggestion() {
+  const shown = shownSuggestion.value;
+  if (!shown) return;
+  suggestions.delete(suggestionKey(shown.target.chapterFile, shown.target.sentenceId));
+  editing.start(shown.target, shown.current);
+  editing.input(shown.text);
+}
+
+/** 对话里的「对比」：跳到那一句，在它的译文框上显示对比。 */
+async function compareInPlace(reply: AssistantMessage) {
+  const { chapterFile, suggestion } = reply;
+  if (!chapterFile || !suggestion) return;
+  const target = { blockId: null, sentenceId: suggestion.sentenceId, offset: 0 };
+  const exists = () =>
+    blocks.value.some((block) => block.sentences.some((item) => item.id === suggestion.sentenceId));
+  if (chapterFile !== currentChapterFile.value) {
+    if (!chapters.value.some((item) => item.file === chapterFile)) {
+      message.warning("这一句已不存在");
+      return;
+    }
+    await openChapter(chapterFile, target);
+    if (currentChapterFile.value !== chapterFile) return;
+  }
+  if (!exists()) {
+    message.warning("这一句已不存在");
+    return;
+  }
+  showSuggestion(chapterFile, suggestion);
+  applyFocus(initialFocus(blocks.value, target), { center: true, instant: true });
+  translationOpen.value = true;
+}
+
+/** 已压缩轮次折叠条上的章节名。 */
+function chapterLabel(file: string) {
+  const index = chapters.value.findIndex((item) => item.file === file);
+  if (index < 0) return "已删除的章节";
+  return chapters.value[index].title || `第 ${index + 1} 章`;
+}
+
+/** 回答里的段落引用：打开提问时那一章，跳到那一段。 */
+async function jumpToCitation(blockId: string, chapterFile: string) {
+  const target = { blockId, sentenceId: null, offset: 0 };
+  const exists = () => blocks.value.some((block) => block.id === blockId);
+  if (chapterFile === currentChapterFile.value) {
+    if (exists()) applyFocus(initialFocus(blocks.value, target), { center: true, instant: true });
+    else message.warning("段落已不存在");
+    return;
+  }
+  if (!chapters.value.some((item) => item.file === chapterFile)) {
+    message.warning("段落已不存在");
+    return;
+  }
+  await openChapter(chapterFile, target);
+  if (currentChapterFile.value === chapterFile && !exists()) message.warning("段落已不存在");
+}
 
 function querySource(sentenceId = focusedSentence.value?.id): HistorySource {
   const block = blocks.value.find((item) =>
@@ -307,7 +495,7 @@ async function openEditing() {
 function askManualWord(query: string) {
   drawer.value = null;
   panels.prefs.aiOpen = true;
-  conversation.askQuestion(query);
+  askQuestion(query);
 }
 
 function lookupToken(token: Token, sentence: Sentence, anchor: TokenAnchor) {
@@ -317,10 +505,18 @@ function lookupToken(token: Token, sentence: Sentence, anchor: TokenAnchor) {
   void dictionaryLookup.lookupToken(current.source_lang, current.target_lang, token, sentence);
 }
 
+/** 最近一次跨句划选，查词弹窗里「问 AI」时作为选段提问。 */
+let selectedRange: { text: string; startSentenceId: string; endSentenceId: string } | null = null;
+
 function lookupSelection(ranges: TextRange[], x: number, y: number) {
   const current = manifest.value;
   const passage = current && selectedPassage(blocks.value, ranges);
   if (!current || !passage) return;
+  selectedRange = {
+    text: passage.text,
+    startSentenceId: passage.sourceSentenceId,
+    endSentenceId: passage.endSentenceId,
+  };
   const surface = passage.text;
   if (!surface.trim() || [...surface].length > 200) {
     message.info("请选取不超过 200 字的词语进行查询。");
@@ -401,18 +597,27 @@ function onScrollFocus(blockId: string) {
   focusedSentence.value = focusedSentenceOf(blocks.value, readingFocus.value);
 }
 
-// 查词弹窗的「问 AI」：打开面板，把词所在句设为当前句，并立即提问。
+// 查词弹窗的「问 AI」：打开面板，把词所在句设为当前句，并立即提问；跨句的选区按选段提问。
 function askAiAboutToken() {
-  const { token, sentence, context } = dictionaryLookup.state;
+  const { token, sentence } = dictionaryLookup.state;
   if (!token) return;
   lookupAnchor.value = null;
   panels.prefs.aiOpen = true;
-  focusedSentence.value = sentence;
-  if (sentence) conversation.askWord(token, sentence, blocks.value);
-  else
-    conversation.askQuestion(
-      `请解释选中的「${token.surface}」。\n原文上下文：\n${context ?? token.surface}`,
+  if (sentence) {
+    focusedSentence.value = sentence;
+    conversation.ask(
+      {
+        kind: "word",
+        surface: token.surface,
+        lemma: token.lemma,
+        reading: token.phonetic,
+        sentenceId: sentence.id,
+      },
+      sentence.text,
     );
+  } else if (selectedRange) {
+    conversation.ask({ kind: "passage", ...selectedRange }, selectedRange.text);
+  }
 }
 
 let switchingChapter = false;
@@ -421,12 +626,16 @@ async function openChapter(file: string, target: FlowTarget = "start") {
   switchingChapter = true;
   try {
     // The chapter on screen goes away: its edits must be on disk before another is read.
-    if (!(await handOff("切换章节"))) return;
-    void progress.saveNow();
-    nextChapterTarget = target;
-    await loadChapterFile(file);
+    const release = await handOff("切换章节");
+    if (!release) return;
+    try {
+      void progress.saveNow();
+      nextChapterTarget = target;
+      await loadChapterFile(file);
+    } finally {
+      release();
+    }
   } finally {
-    editing.release();
     switchingChapter = false;
   }
 }
@@ -450,8 +659,24 @@ function onPosition(location: TextLocation, ratio: number) {
 
 function onKeydown(event: KeyboardEvent) {
   if (drawer.value || chapterLoading.value) return;
-  if (event.ctrlKey || event.altKey || event.metaKey) return;
   const target = event.target as HTMLElement | null;
+  if (
+    shownSuggestion.value &&
+    translationOpen.value &&
+    !target?.closest("input, textarea, select, [contenteditable=true], [role=dialog]")
+  ) {
+    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      void acceptSuggestion();
+      return;
+    }
+    if (event.key === "Escape" && !event.ctrlKey && !event.altKey && !event.metaKey) {
+      event.preventDefault();
+      discardSuggestion();
+      return;
+    }
+  }
+  if (event.ctrlKey || event.altKey || event.metaKey) return;
   if (target?.closest("input, textarea, select, button, [contenteditable=true], [role=dialog]"))
     return;
   const flow = flowRef.value;
@@ -583,13 +808,17 @@ onBeforeUnmount(() => {
             :availability="conversation.availability.value"
             :busy="conversation.busy.value"
             :can-ask="conversation.canAsk.value"
-            :focus="focusRef"
-            @ask="conversation.askQuestion"
-            @ask-focus="conversation.askFocus"
+            :focus="focusedSentence"
+            :chapter-label="chapterLabel"
+            :can-compare="Boolean(book?.projectId)"
+            @ask="askQuestion"
+            @ask-focus="askFocus"
+            @cite="jumpToCitation"
+            @compare="compareInPlace"
             @clear-focus="focusedSentence = null"
             @stop="conversation.stop"
             @retry="conversation.retry"
-            @clear="conversation.clear"
+            @clear="clearConversation"
             @close="panels.prefs.aiOpen = false"
             @open-settings="openAiSettings"
           />
@@ -638,10 +867,16 @@ onBeforeUnmount(() => {
                   :editable="Boolean(editableTarget)"
                   :draft="noteDraft"
                   :hint="noteHint"
+                  :suggestion="shownSuggestion?.parts ?? null"
+                  :can-improve="canImprove"
                   @start="startEditing"
                   @input="editing.input"
                   @commit="commitNote"
                   @cancel="editing.cancel"
+                  @improve="askImprove"
+                  @accept="acceptSuggestion"
+                  @discard="discardSuggestion"
+                  @edit-suggestion="editSuggestion"
                 />
               </template>
             </BookFlow>

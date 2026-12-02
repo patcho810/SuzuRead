@@ -39,8 +39,6 @@ export interface AiConnectionTestResult {
 
 // 以下与 src-tauri/src/ai/prompt.rs、ai/mod.rs 的 serde 结构一一对齐（手工镜像）。
 
-export type ChatMode = "reading" | "translating";
-
 export interface GlossaryHint {
   term: string;
   reading: string | null;
@@ -48,9 +46,8 @@ export interface GlossaryHint {
   note: string | null;
 }
 
-/** 书籍 / 工程的上下文；system prompt 由 Rust 侧据此生成。 */
+/** 翻译工程的上下文；system prompt 由 Rust 侧据此生成。 */
 export interface ChatContext {
-  mode: ChatMode;
   title: string | null;
   sourceLang: string;
   targetLang: string;
@@ -89,8 +86,11 @@ export interface AiChatRequest {
 
 /** 流式事件。每个请求以恰好一个 done / cancelled / error 结束。 */
 export type ChatChunk =
+  /** 阅读页问答开始时先到：这一轮在本书会话里的 id。 */
+  | { kind: "turn"; turnId: number }
   | { kind: "delta"; text: string }
-  | { kind: "done"; finishReason: string | null }
+  /** refs：阅读页问答里能跳转的段落标签 n → 块 id。 */
+  | { kind: "done"; finishReason: string | null; refs?: Record<string, string> }
   | { kind: "cancelled" }
   | { kind: "error"; message: string };
 
@@ -121,6 +121,87 @@ export function streamAiChat(
   const onEvent = new Channel<ChatChunk>(onChunk);
   return invoke<void>("stream_ai_chat", { request, onEvent });
 }
+
+// 阅读页问答，与 src-tauri/src/ai/reading.rs 对齐。上下文、历史与术语都由 Rust 读取。
+
+/** 读者的位置：焦点所在块与句；没有焦点时是滚动位置所在的块。 */
+export interface ReadingPosition {
+  blockId: string;
+  sentenceId: string | null;
+}
+
+export type ReadingAsk =
+  | { kind: "sentence"; sentenceId: string }
+  | {
+      kind: "word";
+      surface: string;
+      lemma: string | null;
+      reading: string | null;
+      sentenceId: string;
+    }
+  /** 划选的一段，可以跨句跨段。 */
+  | { kind: "passage"; text: string; startSentenceId: string; endSentenceId: string }
+  | { kind: "question"; text: string; focusSentenceId: string | null }
+  /** 请 AI 改进这一句的译文。 */
+  | { kind: "improve"; sentenceId: string };
+
+export interface ReadingChatRequest {
+  requestId: string;
+  bookId: string;
+  chapterFile: string;
+  position: ReadingPosition;
+  /** 译文框里还没提交的译文。 */
+  focusTranslation: string | null;
+  ask: ReadingAsk;
+}
+
+/** 存档的提问：问什么、在哪里问，以及当时的原文快照。 */
+export interface TurnAsk {
+  ask: ReadingAsk;
+  chapterFile: string;
+  position: ReadingPosition;
+  focusTranslation: string | null;
+  source: string | null;
+}
+
+/** 本书会话里的一轮。 */
+export interface ReadingTurn {
+  id: number;
+  chapterId: string;
+  ask: TurnAsk;
+  answer: string;
+  status: "pending" | "done" | "cancelled" | "error";
+  refs: Record<string, string>;
+  finishReason: string | null;
+  error: string | null;
+  compressed: boolean;
+  createdAt: string;
+}
+
+/** Resolves with the id of the turn it saved, or null when it failed before saving one. */
+export function streamReadingChat(
+  request: ReadingChatRequest,
+  onChunk: (chunk: ChatChunk) => void,
+): Promise<number | null> {
+  const onEvent = new Channel<ChatChunk>(onChunk);
+  return invoke<number | null>("stream_reading_chat", { request, onEvent });
+}
+
+/** 重试会话里的一轮：复用同一行，按它提问时的章节和位置重新回答。 */
+export function retryReadingTurn(
+  bookId: string,
+  turnId: number,
+  requestId: string,
+  onChunk: (chunk: ChatChunk) => void,
+): Promise<number | null> {
+  const onEvent = new Channel<ChatChunk>(onChunk);
+  return invoke<number | null>("retry_reading_turn", { bookId, turnId, requestId, onEvent });
+}
+
+export const loadAiSession = (bookId: string): Promise<ReadingTurn[]> =>
+  invoke("load_ai_session", { bookId });
+export const clearAiSession = (bookId: string): Promise<void> =>
+  invoke("clear_ai_session", { bookId });
 
 // 一次性任务，与 src-tauri/src/ai/tasks.rs 对齐。模型按「[编号] 内容」逐行作答。
 

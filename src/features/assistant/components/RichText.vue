@@ -2,15 +2,22 @@
 // AI 回答的富文本：parseRichText 解析出安全的 Markdown 子集节点，交给 RichBlocks 用模板渲染。
 // 全程文本插值、不用 v-html，模型或书籍内容里的 HTML / 链接都只会显示为普通文字。
 import { computed } from "vue";
-import { parseRichText } from "../model/richText";
+import { linkCitations, parseRichText } from "../model/richText";
 import RichBlocks from "./RichBlocks.vue";
 
-const props = defineProps<{ text: string }>();
-const blocks = computed(() => parseRichText(props.text));
+/** refs：回答里能跳转的段落标签 n → 块 id（阅读页）。 */
+const props = defineProps<{ text: string; refs?: Record<string, string> }>();
+const emit = defineEmits<{ (e: "cite", blockId: string): void }>();
+const blocks = computed(() => linkCitations(parseRichText(props.text), props.refs ?? {}));
+
+function onClick(event: MouseEvent) {
+  const cite = (event.target as HTMLElement).closest<HTMLElement>(".rich-cite");
+  if (cite?.dataset.block) emit("cite", cite.dataset.block);
+}
 </script>
 
 <template>
-  <div class="rich-text"><RichBlocks :blocks="blocks" /></div>
+  <div class="rich-text" @click="onClick"><RichBlocks :blocks="blocks" /></div>
 </template>
 
 <style scoped>
@@ -25,6 +32,22 @@ const blocks = computed(() => parseRichText(props.text));
 .rich-text :deep(pre),
 .rich-text :deep(blockquote) {
   margin: 0 0 0.55em;
+}
+
+.rich-text :deep(.rich-cite) {
+  padding: 0 0.2em;
+  border: none;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--r-accent) 12%, transparent);
+  color: var(--r-accent);
+  font: inherit;
+  font-size: 0.92em;
+  cursor: pointer;
+}
+
+.rich-text :deep(.rich-cite:hover),
+.rich-text :deep(.rich-cite:focus-visible) {
+  background: color-mix(in srgb, var(--r-accent) 22%, transparent);
 }
 
 .rich-text :deep(:last-child) {

@@ -30,7 +30,7 @@ export function runAiTask(request: AiTaskRequest, api = defaultApi) {
       if (chunk.kind === "delta") text += chunk.text;
       else if (chunk.kind === "done") settle(() => resolve(text));
       else if (chunk.kind === "cancelled") settle(() => reject(new AiTaskCancelled()));
-      else settle(() => reject(new Error(chunk.message)));
+      else if (chunk.kind === "error") settle(() => reject(new Error(chunk.message)));
     };
     api.stream(request, onChunk).then(
       () =>

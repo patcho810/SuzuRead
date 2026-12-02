@@ -106,18 +106,15 @@ describe("buildHistory", () => {
 describe("describeAsk", () => {
   const ref = { text: "原文。", translation: null, before: null, after: null };
 
-  it("labels sentence asks by mode and quotes the source", () => {
-    expect(describeAsk({ kind: "sentence", sentence: ref }, "reading")).toEqual({
-      text: "解析这句",
+  it("labels sentence asks and quotes the source", () => {
+    expect(describeAsk({ kind: "sentence", sentence: ref })).toEqual({
+      text: "给出翻译建议",
       quote: "原文。",
     });
-    expect(describeAsk({ kind: "sentence", sentence: ref }, "translating").text).toBe(
-      "给出翻译建议",
-    );
   });
 
   it("quotes the focus sentence of a question", () => {
-    expect(describeAsk({ kind: "question", text: "为什么？", focus: ref }, "reading")).toEqual({
+    expect(describeAsk({ kind: "question", text: "为什么？", focus: ref })).toEqual({
       text: "为什么？",
       quote: "原文。",
     });

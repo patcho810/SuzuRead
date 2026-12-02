@@ -4,6 +4,7 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 
+use crate::ai::prompt::GlossaryHint;
 use crate::editor::GlossaryEntry;
 use crate::error::{AppError, Result};
 
@@ -82,6 +83,38 @@ pub async fn workspace(pool: &SqlitePool, library_id: &str) -> Result<GlossaryWo
         collections,
         linked_ids,
     })
+}
+
+/// Terms of the collections linked to a book, highest priority first, as AI hints. A term that
+/// occurs in several collections keeps the entry of the highest-priority one.
+pub async fn linked_hints(pool: &SqlitePool, library_id: &str) -> Result<Vec<GlossaryHint>> {
+    let collections: Vec<String> = sqlx::query_scalar(
+        "SELECT c.entries_json FROM book_glossaries b          JOIN glossary_collections c ON c.id = b.collection_id          WHERE b.library_id = ? ORDER BY b.priority, b.collection_id",
+    )
+    .bind(library_id)
+    .fetch_all(pool)
+    .await?;
+    let mut seen = HashSet::new();
+    let mut hints = Vec::new();
+    for entries in collections {
+        for entry in serde_json::from_str::<Vec<GlossaryEntry>>(&entries)? {
+            let term = entry.term.trim().to_owned();
+            if term.is_empty() || !seen.insert(term.to_lowercase()) {
+                continue;
+            }
+            let gloss = match entry.gloss.trim() {
+                "" => entry.note.clone().unwrap_or_default(),
+                gloss => gloss.to_owned(),
+            };
+            hints.push(GlossaryHint {
+                term,
+                reading: entry.reading,
+                gloss,
+                note: entry.note,
+            });
+        }
+    }
+    Ok(hints)
 }
 
 /// Called once when adopting an old project or importing an old package, including

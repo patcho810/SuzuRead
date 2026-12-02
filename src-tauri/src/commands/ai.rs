@@ -3,7 +3,11 @@
 use tauri::{ipc::Channel, State};
 
 use crate::{
-    ai::{prompt::AiChatRequest, AiConnectionTestResult, AiServiceInput, AiServiceView, ChatChunk},
+    ai::{
+        prompt::AiChatRequest,
+        reading::{ReadingChatRequest, TurnView},
+        AiConnectionTestResult, AiServiceInput, AiServiceView, ChatChunk,
+    },
     db::ai_services::AiRoles,
     error::Result,
     state::AppState,
@@ -32,7 +36,7 @@ pub async fn test_ai_service(
     state: State<'_, AppState>,
     input: AiServiceInput,
 ) -> Result<AiConnectionTestResult> {
-    state.ai.test_service(input).await
+    state.ai.test_service(&state.pool, input).await
 }
 
 #[tauri::command]
@@ -77,4 +81,51 @@ pub async fn stream_ai_task(
         .stream_task(&state.pool, request, |chunk| on_event.send(chunk).is_ok())
         .await;
     Ok(())
+}
+
+/// 阅读页问答：先推送 `turn` 事件（这一轮的 id），其余同 `stream_ai_chat`。
+#[tauri::command]
+pub async fn stream_reading_chat(
+    state: State<'_, AppState>,
+    request: ReadingChatRequest,
+    on_event: Channel<ChatChunk>,
+) -> Result<Option<i64>> {
+    Ok(state
+        .ai
+        .stream_reading_chat(&state.pool, &state.books, request, |chunk| {
+            on_event.send(chunk).is_ok()
+        })
+        .await)
+}
+
+/// 重试会话里的一轮：复用同一行，按它提问时的章节和位置重新回答。
+#[tauri::command]
+pub async fn retry_reading_turn(
+    state: State<'_, AppState>,
+    book_id: String,
+    turn_id: i64,
+    request_id: String,
+    on_event: Channel<ChatChunk>,
+) -> Result<Option<i64>> {
+    Ok(state
+        .ai
+        .retry_reading_turn(
+            &state.pool,
+            &state.books,
+            &book_id,
+            turn_id,
+            &request_id,
+            |chunk| on_event.send(chunk).is_ok(),
+        )
+        .await)
+}
+
+#[tauri::command]
+pub async fn load_ai_session(state: State<'_, AppState>, book_id: String) -> Result<Vec<TurnView>> {
+    state.ai.load_session(&state.pool, &book_id).await
+}
+
+#[tauri::command]
+pub async fn clear_ai_session(state: State<'_, AppState>, book_id: String) -> Result<()> {
+    state.ai.clear_session(&state.pool, &book_id).await
 }

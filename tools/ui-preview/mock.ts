@@ -248,24 +248,80 @@ const resources = [
 const AI_ANSWER =
   "这句话的主干是「鈴がひとつ掛かっている」。\n\n- **丘の上の**：山丘上的\n- **掛かっている**：「掛かる」的持续体，表示状态\n\n整体译为：山丘上的图书馆里，挂着一只旧铃。";
 
-function stream(channel: { id: number }, text: string) {
+/** Streams `text`; a reading-page turn first announces its id and ends with its paragraph links. */
+function stream(
+  channel: { id: number },
+  text: string,
+  turn?: { turnId: number; refs: Record<string, string> },
+) {
   const run = (window as unknown as { __TAURI_INTERNALS__: { runCallback(id: number, data: unknown): void } })
     .__TAURI_INTERNALS__.runCallback;
   const pieces = text.match(/[\s\S]{1,12}/g) ?? [];
   let index = 0;
+  let sent = 0;
+  if (turn) run(channel.id, { message: { kind: "turn", turnId: turn.turnId }, index: sent++ });
   return new Promise<void>((resolve) => {
     const tick = () => {
       if (index < pieces.length) {
-        run(channel.id, { message: { kind: "delta", text: pieces[index] }, index });
+        run(channel.id, { message: { kind: "delta", text: pieces[index] }, index: sent++ });
         index += 1;
         setTimeout(tick, 15);
       } else {
-        run(channel.id, { message: { kind: "done", finishReason: "stop" }, index });
+        const done = { kind: "done", finishReason: "stop", ...(turn ? { refs: turn.refs } : {}) };
+        run(channel.id, { message: done, index: sent++ });
         resolve();
       }
     };
     tick();
   });
+}
+
+// Reading-page AI session: one turn already folded into memory, one answer with a paragraph
+// link and a 【译文】 suggestion for 「扉を開けるたびに、それは小さく鳴った。」 (ch01-s0003).
+const SUGGESTION = "【译文】每次推开门，它都会轻轻地响一下。";
+type ReadingAskMock = { kind: string; sentenceId?: string; text?: string };
+const aiTurns: unknown[] = [];
+let nextTurnId = 1;
+function addTurn(ask: ReadingAskMock, source: string | null, answer: string, refs: Record<string, string>, compressed = false) {
+  const id = nextTurnId++;
+  aiTurns.push({
+    id,
+    chapterId: "ch01",
+    ask: {
+      ask,
+      chapterFile: "content/ch01.json",
+      position: { blockId: "ch01-b0003", sentenceId: ask.sentenceId ?? null },
+      focusTranslation: null,
+      source,
+    },
+    answer,
+    status: "done",
+    refs,
+    finishReason: "stop",
+    error: null,
+    compressed,
+    createdAt: "2026-12-01 10:00:00",
+  });
+  return id;
+}
+addTurn(
+  { kind: "question", text: "这本书讲的是什么？", focusSentenceId: null } as ReadingAskMock,
+  null,
+  "目前读到的部分里，故事发生在山丘上的图书馆 [P2]。",
+  { "2": "ch01-b0002" },
+  true,
+);
+addTurn(
+  { kind: "sentence", sentenceId: "ch01-s0003" },
+  "扉を開けるたびに、それは小さく鳴った。",
+  `${SUGGESTION}\n\n「たびに」表示"每当……就……"，呼应 [P2] 里挂着的那只铃。`,
+  { "2": "ch01-b0002" },
+);
+
+function readingAnswer(ask: ReadingAskMock) {
+  if (ask.kind === "improve") return `${SUGGESTION}\n\n「响一下」比「响一声」更口语。`;
+  if (ask.kind === "sentence") return `${SUGGESTION}\n\n${AI_ANSWER}`;
+  return `${AI_ANSWER}\n\n铃第一次出现在 [P2]。`;
 }
 
 function taskAnswer(request: { kind: string; sentences?: string[]; lines?: unknown[] }) {
@@ -381,6 +437,17 @@ const handlers: Record<string, (args: Args) => unknown> = {
   stream_ai_task: ({ request, onEvent }) =>
     stream(onEvent as { id: number }, taskAnswer(request as { kind: string })),
   cancel_ai_chat: () => false,
+  load_ai_session: () => aiTurns,
+  clear_ai_session: () => void aiTurns.splice(0),
+  stream_reading_chat: ({ request, onEvent }) => {
+    const ask = (request as { ask: ReadingAskMock }).ask;
+    const turnId = addTurn(ask, null, "", {});
+    return stream(onEvent as { id: number }, readingAnswer(ask), { turnId, refs: { "2": "ch01-b0002" } }).then(
+      () => turnId,
+    );
+  },
+  retry_reading_turn: ({ turnId, onEvent }) =>
+    stream(onEvent as { id: number }, AI_ANSWER, { turnId: turnId as number, refs: {} }).then(() => turnId),
   list_dictionary_resources: () => resources,
   refresh_dictionary_catalog: () => resources,
   get_language_capabilities: () => [

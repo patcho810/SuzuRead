@@ -8,6 +8,8 @@ export type InlineNode =
   | { type: "strong"; children: InlineNode[] }
   | { type: "em"; children: InlineNode[] }
   | { type: "code"; text: string }
+  /** 阅读页回答里指向本章某段的 `[Pn]`，只有引用映射里有的标签才会变成它。 */
+  | { type: "cite"; label: string; blockId: string }
   | { type: "br" };
 
 export type ListItem = { children: InlineNode[]; lists: ListNode[] };
@@ -435,4 +437,46 @@ function isSpace(ch: string | undefined): boolean {
 
 function isWordChar(ch: string | undefined): boolean {
   return ch !== undefined && /[A-Za-z0-9]/.test(ch);
+}
+
+// ---------- 段落引用 ----------
+
+const CITATION = /\[P(\d{1,5})\]/g;
+
+/** 把文本里映射中存在的 `[Pn]` 换成引用节点；代码里的、映射里没有的保持原样。 */
+export function linkCitations(blocks: BlockNode[], refs: Record<string, string>): BlockNode[] {
+  if (!Object.keys(refs).length) return blocks;
+  const inline = (nodes: InlineNode[]): InlineNode[] =>
+    nodes.flatMap((node): InlineNode[] => {
+      if (node.type === "strong" || node.type === "em")
+        return [{ ...node, children: inline(node.children) }];
+      return node.type === "text" ? splitCitations(node.text, refs) : [node];
+    });
+  const list = (node: ListNode): ListNode => ({
+    ...node,
+    items: node.items.map((item) => ({
+      children: inline(item.children),
+      lists: item.lists.map(list),
+    })),
+  });
+  return blocks.map((block) => {
+    if (block.type === "list") return list(block);
+    if ("children" in block) return { ...block, children: inline(block.children) };
+    return block;
+  });
+}
+
+function splitCitations(text: string, refs: Record<string, string>): InlineNode[] {
+  const nodes: InlineNode[] = [];
+  let last = 0;
+  for (const match of text.matchAll(CITATION)) {
+    const blockId = refs[String(Number(match[1]))];
+    if (!blockId) continue;
+    if (match.index > last) nodes.push({ type: "text", text: text.slice(last, match.index) });
+    nodes.push({ type: "cite", label: match[0], blockId });
+    last = match.index + match[0].length;
+  }
+  if (last === 0) return [{ type: "text", text }];
+  if (last < text.length) nodes.push({ type: "text", text: text.slice(last) });
+  return nodes;
 }

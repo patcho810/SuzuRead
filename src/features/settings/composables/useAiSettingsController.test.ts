@@ -77,6 +77,40 @@ describe("useAiSettingsController", () => {
     expect(controller.roles.value.translate).toBe("b");
   });
 
+  it("two quick role changes both stick", async () => {
+    const pending: (() => void)[] = [];
+    const saveRoles = vi.fn(
+      (roles) => new Promise<typeof roles>((resolve) => pending.push(() => resolve(roles))),
+    );
+    const controller = useAiSettingsController(api([first, second], { saveRoles }));
+    await controller.load();
+    const one = controller.setRole("chat", "b");
+    const two = controller.setRole("translate", "b");
+    await Promise.resolve();
+    pending.shift()?.();
+    await one;
+    await Promise.resolve();
+    pending.shift()?.();
+    await two;
+    expect(saveRoles).toHaveBeenLastCalledWith({ chat: "b", translate: "b", organize: "b" });
+    expect(controller.roles.value).toEqual({ chat: "b", translate: "b", organize: "b" });
+  });
+
+  it("a save that returns after another form was opened leaves that form alone", async () => {
+    let finish: (value: AiService) => void = () => {};
+    const controller = useAiSettingsController(
+      api([first, second], { save: vi.fn(() => new Promise<AiService>((r) => (finish = r))) }),
+    );
+    await controller.load();
+    controller.edit(first);
+    const saving = controller.save();
+    controller.edit(second);
+    controller.draft.value!.name = "正在改";
+    finish(first);
+    expect(await saving).toBe(true);
+    expect(controller.draft.value).toMatchObject({ id: "b", name: "正在改" });
+  });
+
   it("keeps failures in controller state for the section to render", async () => {
     const controller = useAiSettingsController(
       api([first], { save: vi.fn().mockRejectedValue(new Error("offline")) }),

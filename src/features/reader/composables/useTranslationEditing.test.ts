@@ -36,7 +36,8 @@ function setup(api: ReturnType<typeof deferredApi>["api"]) {
   const errors: string[] = [];
   const editing = useTranslationEditing({
     bookId: () => "book",
-    applyLocal: (t, text) => local.push([t.sentenceId, text]),
+    applyLocal: (t, text, translator) =>
+      local.push([t.sentenceId, translator === "ai" ? `ai:${text}` : text]),
     onError: (message) => errors.push(message),
     api,
   });
@@ -143,14 +144,12 @@ describe("useTranslationEditing", () => {
     backend.pending[1].reject("disk full");
     expect(await firstTry).toBe(false);
 
-    editing.release();
     // The next attempt succeeds.
     const secondTry = editing.settle();
     await tick();
     backend.pending[2].resolve();
     expect(await secondTry).toBe(true);
     expect(backend.calls.map((call) => call.items[0].text)).toEqual(["一", "一", "一"]);
-    editing.release();
 
     // discardFailed lets the reader leave without the failing write.
     editing.start(target("s3"), "");
@@ -190,6 +189,7 @@ describe("useTranslationEditing", () => {
     editing.start(target("s2"), "");
     editing.input("二");
     let done: boolean | null = null;
+    const release = editing.pause();
     void editing.settle().then((saved) => (done = saved));
     expect(editing.draft.value).toBeNull();
     // While waiting, no new draft can open (so nothing new can be lost or slip past).
@@ -201,7 +201,7 @@ describe("useTranslationEditing", () => {
     expect(done).toBeNull();
     expect(backend.calls).toHaveLength(2);
     // A write joining the queue mid-wait is waited for as well.
-    editing.release();
+    release();
     editing.start(target("s3"), "");
     editing.input("三");
     editing.commit();
@@ -212,5 +212,93 @@ describe("useTranslationEditing", () => {
     await tick();
     expect(done).toBe(true);
     expect(backend.calls.map((call) => call.items[0].text)).toEqual(["一", "二", "三"]);
+  });
+
+  it("each hand-off holds its own pause", async () => {
+    const { editing } = setup(deferredApi().api);
+    // A chapter switch is still loading when the reader leaves the page.
+    const chapterSwitch = editing.pause();
+    const leaving = editing.pause();
+    chapterSwitch();
+    chapterSwitch();
+    editing.start(target("s1"), "");
+    expect(editing.draft.value).toBeNull();
+    // Only when the page did not go away after all does editing resume.
+    leaving();
+    editing.start(target("s1"), "");
+    expect(editing.draft.value).not.toBeNull();
+  });
+
+  it("accepts a suggestion after the reader's queued edit, against the text compared", async () => {
+    const backend = deferredApi();
+    const { editing, local } = setup(backend.api);
+    editing.start(target("s1"), "原译");
+    editing.input("手改");
+    editing.commit();
+    const accepted = editing.accept(target("s1"), "建议", "手改");
+    await tick();
+    // The accept waits behind the hand edit.
+    expect(backend.calls).toHaveLength(1);
+    backend.pending[0].resolve();
+    await tick();
+    expect(backend.calls[1].items).toEqual([
+      { sentenceId: "s1", text: "建议", translator: "ai", expected: "手改" },
+    ]);
+    backend.pending[1].resolve();
+    expect(await accepted).toBe("written");
+    expect(local).toEqual([
+      ["s1", "手改"],
+      ["s1", "ai:建议"],
+    ]);
+  });
+
+  it("leaves the sentence to a hand edit made while the accept was waiting", async () => {
+    const backend = deferredApi();
+    const { editing, local } = setup(backend.api);
+    const accepted = editing.accept(target("s1"), "建议", "原译");
+    editing.start(target("s1"), "原译");
+    editing.input("又改了");
+    editing.commit();
+    await tick();
+    backend.pending[0].resolve();
+    expect(await accepted).toBe("superseded");
+    expect(local).toEqual([["s1", "又改了"]]);
+    // The hand edit still goes out after the accept.
+    await tick();
+    expect(backend.calls.map((call) => call.items[0].text)).toEqual(["建议", "又改了"]);
+  });
+
+  it("reports a translation that changed meanwhile and mirrors nothing", async () => {
+    const api = vi.fn().mockResolvedValue([]);
+    const { editing, local } = setup(api);
+
+    expect(await editing.accept(target("s1"), "建议", "旧译")).toBe("changed");
+    expect(local).toEqual([]);
+  });
+
+  it("an accepted suggestion supersedes an earlier failed edit", async () => {
+    const api = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("磁盘忙"))
+      .mockImplementation((_book, _file, items: TranslationWrite[]) =>
+        Promise.resolve(items.map((item) => item.sentenceId)),
+      );
+    const { editing } = setup(api);
+    editing.start(target("s1"), "原译");
+    editing.input("手改");
+    editing.commit();
+    expect(await editing.accept(target("s1"), "建议", "原译")).toBe("written");
+
+    expect(await editing.settle()).toBe(true);
+    expect(api).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the suggestion's failure to itself", async () => {
+    const api = vi.fn().mockRejectedValue(new Error("磁盘忙"));
+    const { editing, errors } = setup(api);
+
+    expect(await editing.accept(target("s1"), "建议", "")).toBe("failed");
+    expect(errors).toEqual(["保存译文失败：Error: 磁盘忙"]);
+    expect(await editing.settle()).toBe(true);
   });
 });

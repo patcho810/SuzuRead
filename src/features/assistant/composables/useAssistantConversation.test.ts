@@ -23,7 +23,6 @@ const configured: ChatService = {
 };
 
 const context: ChatContext = {
-  mode: "reading",
   title: "雪国",
   sourceLang: "ja",
   targetLang: "zh-CN",

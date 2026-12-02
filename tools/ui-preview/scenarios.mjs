@@ -72,6 +72,92 @@ const base = [
     },
   },
   {
+    // The saved session: a folded turn, a paragraph link and a suggestion to compare.
+    name: "reader-ai-session",
+    route: "/reader/book-1",
+    steps: async (p) => {
+      await p.click(".reader-topbar button[aria-label='AI 伴读']");
+      await p.sleep(400);
+      const missing = await p.eval(`[".fold-bar", ".rich-cite", ".compare-btn"]
+        .filter((selector) => !document.querySelector(selector))`);
+      if (missing.length) throw new Error("missing " + missing.join(", "));
+    },
+  },
+  {
+    name: "reader-ai-compare",
+    route: "/reader/book-1",
+    steps: async (p) => {
+      await p.click(".reader-topbar button[aria-label='AI 伴读']");
+      await p.click(".compare-btn");
+      await p.sleep(600);
+      const parts = await p.eval(`[...document.querySelectorAll(".focus-note__diff del, .focus-note__diff ins")]
+        .map((el) => el.tagName + ":" + el.textContent)`);
+      if (parts.join() !== "INS:地,DEL:声,INS:下")
+        throw new Error("unexpected diff " + parts.join());
+    },
+  },
+  {
+    // 「接受」 writes the suggestion against the translation it was compared with.
+    name: "reader-ai-accept",
+    route: "/reader/book-1",
+    steps: async (p) => {
+      await p.click(".reader-topbar button[aria-label='AI 伴读']");
+      await p.click(".compare-btn");
+      await p.sleep(400);
+      await p.click(".focus-note__compare-accept");
+      await p.sleep(400);
+      const state = await p.eval(`({
+        write: (window.__previewWrites ?? []).at(-1),
+        diff: Boolean(document.querySelector(".focus-note__diff")),
+        note: document.querySelector(".focus-note__editable")?.textContent.trim(),
+      })`);
+      const write = state.write ?? {};
+      if (write.translator !== "ai" || write.expected !== "每次推开门，它都会轻轻响一声。")
+        throw new Error("unexpected write " + JSON.stringify(write));
+      if (state.diff || !state.note?.includes("轻轻地响一下"))
+        throw new Error("translation box not updated: " + JSON.stringify(state));
+    },
+  },
+  {
+    name: "reader-ai-improve",
+    route: "/reader/book-1",
+    steps: async (p) => {
+      // Focus 「扉を開ける…」 by a character outside any word (measured before every click: the
+      // page scrolls to the focus), then open its translation. A click on the focused paragraph
+      // selects the sentence; Space, sent to the page so a focused word button cannot take it,
+      // opens the translation box, which is editable once a sentence is selected.
+      const pointOf = () =>
+        p.eval(`(() => {
+        const sentence = document.querySelector('[data-sentence-id="ch01-s0003"]');
+        const walker = document.createTreeWalker(sentence, NodeFilter.SHOW_TEXT);
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          if (node.parentElement.closest("[data-token-start]") || !node.data.trim()) continue;
+          const range = document.createRange();
+          range.setStart(node, 0);
+          range.setEnd(node, 1);
+          const r = range.getBoundingClientRect();
+          return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+        }
+        return null;
+      })()`);
+      const space = `document.body.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true }))`;
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const point = await pointOf();
+        await p.mouse(point.x, point.y);
+        await p.sleep(300);
+        await p.eval(space);
+        await p.sleep(400);
+        if (await p.eval(`Boolean(document.querySelector(".focus-note__edit-area"))`)) break;
+        await p.eval(space);
+      }
+      await p.hover(".focus-note__edit-area");
+      await p.click(".focus-note__improve");
+      await p.sleep(1500);
+      if (!(await p.eval(`Boolean(document.querySelector(".focus-note__diff ins"))`)))
+        throw new Error("the improve answer did not show a comparison");
+    },
+  },
+  {
     name: "reader-search",
     route: "/reader/book-1",
     steps: async (p) => {
